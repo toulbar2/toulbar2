@@ -1242,7 +1242,6 @@ public:
             for (int valInd = 0; valInd < NbNoAssignedVal; ++valInd) {
                 valIndex = NoAssignedVal[valInd];
                 if (deltaCosts[valIndex] < ub) {
-                    cout<<"ok\n";
                     current_vals[valIndex] = 0;
                     for (int varInd = 0; varInd < NbNoAssigned; ++varInd) {
                         varIndex = NoAssignedVar[varInd];
