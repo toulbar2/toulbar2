@@ -73,6 +73,7 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
     vector<int> demand; // lower bound capacities for every value
     int sumub = 0, sumlb = 0, Gcc_NbValues = 0; // sum of upper bound capacities, sum of lower bound capacities and number of values given in the gcc.
     bool isSquare = true; // True if the cost matrix is square (sum of upper capacities == number of variables)
+    StoreInt LocalSquare = 1;
     vector<string> UnionVarDomain; // Sorted union of all variable domains (unique value names)
     vector<int> VarDomainSize; // Number of kept values (present in the union) for each variable (indexed by variable position in scope)
     unordered_map<string, int> mapDomainValToIndex; // Maps each value name to its index in UnionVarDomain (index >= NbValues means the value has been removed)
@@ -93,11 +94,12 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
     bool relativeInterior = false; // If true, in the square case the dual solution of the LAP is moved to the relative interior of the dual optimizers before projecting costs
     int findConflict = 0; // Flag returned by the LAP solver: non-zero if a conflict (infeasible sub-problem) was detected, value encodes the number of conflicting variables
     vector<StoreInt> current_vars;  
+    vector<StoreInt> StoreUsed; 
     // Projects cost c to the problem lower bound (only if it is strictly positive)
     void projectLB(Cost c)
     {
         if (c > MIN_COST) {
-            if (!isSquare)
+            if (!LocalSquare)
                 lb += c;
             Constraint::projectLB(c);
         }
@@ -111,14 +113,14 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
     {
         TreeDecomposition* td = wcsp->getTreeDec();
         if (C > MIN_COST) {
-            if (!isSquare) {
+            if (!LocalSquare ) {
                 if (td && scope[var]->canbe(value))
                     td->addDelta(cluster, scope[var], value, -C);
             }
             assert(scope[var]->getCost(value) >= C);
             scope[var]->extend(value, C);
         } else if (C < MIN_COST) {
-            if (!isSquare) {
+            if (!LocalSquare ) {
                 if (td && scope[var]->canbe(value))
                     td->addDelta(cluster, scope[var], value, -C);
             }
@@ -158,12 +160,640 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
             }
             VarDomainSize[varIndex] = count;
             if (count == 0) {
+                wcsp->revise(this);
                 THROWCONTRADICTION;
             }
         }
     }
 
-    // Greedy feasible assignment for a zero cost matrix: demands (lower bounds) first, then capacities (upper bounds).
+public:
+    GlobalCardinalityConstraint(const GlobalCardinalityConstraint&) = delete; // owns raw arrays
+    GlobalCardinalityConstraint& operator=(const GlobalCardinalityConstraint&) = delete;
+
+    // Constructor for the GlobalCardinalityConstraint class
+    GlobalCardinalityConstraint(WCSP* wcsp, EnumeratedVariable** scope_in, int arity_in)
+        : AbstractNaryConstraint(wcsp, scope_in, arity_in)
+        , Original_ub(wcsp->getUb())
+        , lb(0)
+        , assigneddeltas(0)
+        , sumcostsprojectonvar(0)
+        , storeAssignment(false)
+        , NbValues(0)
+        , NbAssigned(0)
+        , NbNoAssigned(arity_in)
+        , FiltLevel(0.0)
+    {
+        if (arity_in > 0) {
+            SameDomain = true;
+            isSquare = true;
+            LocalSquare = 1;
+            unordered_set<string> seen;
+            vector<string> TempUnionVarDomain;
+            NbValues = 0;
+            int DomainSize;
+            int varIndex = 0;
+            // add dummy value names needed by GCC
+            for (int var_ind = 0; var_ind < arity_in; var_ind++) {
+                auto* variable = scope[var_ind];
+                if (variable->isValueNames())
+                    continue;
+                for (int val_ind = 0; val_ind < (int)variable->getDomainInitSize(); val_ind++) {
+                    variable->addValueName(string("v") + to_string(variable->toValue(val_ind)));
+                }
+            }
+            conflictWeights.push_back(0);
+
+            // Get the domain size of the first variable
+            auto* variable = scope[varIndex];
+            DomainSize = (int)variable->getDomainInitSize();
+            VarDomainSize.push_back(DomainSize);
+
+            // Collect values from the first variable's domain
+            for (int valIndex = 0; valIndex < DomainSize; valIndex++) {
+                if (seen.insert(variable->getValueName(valIndex)).second) {
+                    TempUnionVarDomain.push_back(variable->getValueName(valIndex));
+                    NbValues++;
+                }
+            }
+
+            // Repeat for the rest of the variables
+            for (int varIndex = 1; varIndex < arity_in; varIndex++) {
+                conflictWeights.push_back(0);
+                auto* variable = scope[varIndex];
+                DomainSize = (int)variable->getDomainInitSize();
+                VarDomainSize.push_back(DomainSize);
+                if (VarDomainSize[varIndex - 1] != VarDomainSize[varIndex])
+                    SameDomain = false;
+
+                // Add only new unique values to the union
+                for (int valIndex = 0; valIndex < DomainSize; valIndex++) {
+                    if (seen.insert(variable->getValueName(valIndex)).second) {
+                        TempUnionVarDomain.push_back(variable->getValueName(valIndex));
+                        NbValues++;
+                        SameDomain = false; // Different domains detected
+                    }
+                }
+            }
+
+            // Value names really present in the initial domain of each variable
+            vector<unordered_set<string>> varNames(arity_in);
+            for (int vi = 0; vi < arity_in; vi++) {
+                for (int k = 0; k < (int)scope[vi]->getDomainInitSize(); k++) {
+                    varNames[vi].insert(scope[vi]->getValueName(k));
+                }
+            }
+
+            // Keep a value only if at least one variable can still take it with a finite unary cost.
+            // Values that nobody can take (removed, or unary cost >= ub) are erased from the union.
+            int tempNbValues = 0;
+            Cost Max_cost = wcsp->getUb();
+            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
+                const string& name = TempUnionVarDomain[valIndex];
+                for (int vi = 0; vi < arity_in; vi++) {
+                    if (!varNames[vi].count(name))
+                        continue;
+                    auto* var = scope[vi];
+                    Value value = var->toValue(var->toIndex(name));
+                    if (var->canbe(value) && (var->getCost(value) < Max_cost)) {
+                        UnionVarDomain.push_back(name);
+                        mapDomainValToIndex[name] = tempNbValues;
+                        ++tempNbValues;
+                        break;
+                    }
+                }
+            }
+            NbValues = tempNbValues;
+
+            // Map each (variable, unified value) to the index of the value in the variable's own domain
+            // (also recomputes VarDomainSize as the number of kept values of each variable)
+            rebuildVarMapping();
+
+            // Percentage of variables used as Dijkstra sources in reduced-cost filtering (0 = disabled)
+            int rate = ToulBar2::ReducedCostsFiltering;
+            if (rate > 0)
+                FiltLevel = rate / 100.0;
+
+            // Relative-interior dual solution (applied only in the square case, see makeDualRelativeInterior)
+            if (ToulBar2::RelativeInteriorSolution > 0)
+                relativeInterior = true;
+
+            // Initialize
+            storeLastAssignment = vector<StoreValue>(arity_in, StoreValue(WRONG_VAL));
+            NoAssignedVar = vector<int>(arity_in, -1);
+            capacity = vector<int>(NbValues, arity_in);
+            CurrentCapacity = vector<int>(NbValues, 0);
+            StoreCurrentCapacity = vector<StoreInt>(NbValues, 0);
+            current_vars = vector<StoreInt>(arity_in, 1);
+            StoreUsed= vector<StoreInt>(NbValues, 0);
+            demand = vector<int>(NbValues, 0);
+            NoAssignedVal = vector<int>(NbValues, -1);
+            AssignedVar = vector<int>(arity_in, -1);
+            costMatrix = vector<Cost>((arity_in + 1) * NbValues, MAX_COST);
+            ReduceCostMatrix = vector<Cost>(arity_in * NbValues, MAX_COST);
+
+            // Allocate memory
+            rowSol = new int[arity_ + 1];
+            ReduceCostRow = new Cost[arity_ + 1];
+            ReduceCostCol = new Cost[NbValues];
+
+        } else {
+            deconnect();
+        }
+    }
+
+    // Destructor: frees the arrays used by the LAP solver
+    virtual ~GlobalCardinalityConstraint()
+    {
+        delete[] rowSol;
+        delete[] ReduceCostRow;
+        delete[] ReduceCostCol;
+    }
+
+    // Reads the parameters of the constraint from a WCSP file: bounds of each value, removed values and (non-square case) extended unary costs
+    void read(istream& files) // TODO: add a parameter for controlling the level of propagation if necessary
+    {
+        string line;
+        getline(files, line);
+        stringstream file(line);
+
+        Gcc_NbValues = 0;
+        sumlb = 0;
+        sumub = 0;
+        int lower = 0;
+        int upper = 0;
+        file >> Gcc_NbValues;
+        Cost Max_cost = wcsp->getUb();
+        unordered_map<Value, Value> mapValuetempValue;
+
+        vector<Value> ListValTemp;
+        ListValTemp.reserve(Gcc_NbValues);
+        for (int v = 0; v < Gcc_NbValues; v++) {
+            Value valueTemp;
+            file >> valueTemp;
+            file >> lower;
+            sumlb += lower;
+            file >> upper;
+            if (lower > upper)
+                THROWCONTRADICTION;
+            sumub += upper;
+            boundsTemp[valueTemp] = { lower, upper };
+            ListValTemp.push_back(valueTemp);
+        }
+
+        // Values removed from the domains
+        int Nb_removeValues = 0;
+        file >> Nb_removeValues;
+        vector<Value> ListremoveVal;
+        ListremoveVal.reserve(Nb_removeValues);
+        for (int val = 0; val < Nb_removeValues; val++) {
+            Value rmval;
+            file >> rmval;
+            ListremoveVal.push_back(rmval);
+        }
+
+        // Shift each value by the number of removed values smaller than it
+        vector<Value> ListVal;
+        ListVal.reserve(Gcc_NbValues);
+        for (int v = 0; v < Gcc_NbValues; v++) {
+            int distance = 0;
+            for (int r = 0; r < Nb_removeValues; r++) {
+                if (ListremoveVal[r] < ListValTemp[v])
+                    distance++;
+            }
+            ListVal.push_back(ListValTemp[v] - distance);
+        }
+
+        // Set capacity and demand of each listed value
+        for (int v = 0; v < Gcc_NbValues; v++) {
+            Value valueTemp = ListValTemp[v];
+            Value value = ListVal[v];
+            bounds[value] = boundsTemp[valueTemp];
+            mapValuetempValue[valueTemp] = value;
+            lower = bounds[value].first;
+            upper = bounds[value].second;
+
+            bool findval = false;
+            for (int varIndex = 0; varIndex < arity_; ++varIndex) {
+                auto* variable = scope[varIndex];
+                if (variable->canbe(value) && (variable->getCost(value) < Max_cost)) {
+                    int idx = unionIndex(variable->getValueName(variable->toIndex(value)));
+                    if (idx < 0)
+                        continue;
+                    capacity[idx] = upper;
+                    demand[idx] = lower;
+                    findval = true;
+                    break;
+                }
+            }
+
+            if (!findval) {
+                if (lower > 0) {
+                    THROWCONTRADICTION;
+                } else {
+                    sumub -= upper;
+                }
+            }
+        }
+        if (sumlb > arity_) {
+            THROWCONTRADICTION;
+        }
+        if (sumub < arity_ && Gcc_NbValues == NbValues) {
+            THROWCONTRADICTION;
+        }
+
+        // Values upper bound capacity update.
+        int zeroCapacity = 0;
+        if (sumlb > 0) {
+            int newCapacity;
+            int newsumub = 0;
+            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
+                newCapacity = min((arity_ - (sumlb - demand[valIndex])), capacity[valIndex]);
+                if (newCapacity <= 0) {
+                    capacity[valIndex] = 0;
+                    zeroCapacity++;
+                    Value value;
+                    for (int varIndex = 0; varIndex < arity_; varIndex++) {
+                        auto* variable = scope[varIndex];
+                        value = toVarValue(varIndex, valIndex);
+                        if (value != WRONG_VAL && variable->canbe(value)) {
+                            variable->project(value, wcsp->getUb(), true);
+                        }
+                    }
+                } else {
+                    capacity[valIndex] = capacity[valIndex] > newCapacity ? newCapacity : capacity[valIndex];
+                    newsumub += capacity[valIndex];
+                }
+            }
+            sumub = newsumub;
+        } else {
+            sumub = 0;
+            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
+                sumub += capacity[valIndex];
+                if (capacity[valIndex] <= 0) {
+                    zeroCapacity++;
+                    Value value;
+                    for (int varIndex = 0; varIndex < arity_; varIndex++) {
+                        auto* variable = scope[varIndex];
+                        value = toVarValue(varIndex, valIndex);
+                        if (value != WRONG_VAL && variable->canbe(value)) {
+                            variable->project(value, wcsp->getUb(), true);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (zeroCapacity > 0) {
+            // Move the values of null capacity at the end of the union: they are then ignored
+            int NbRestValues = NbValues - zeroCapacity;
+            int restCapacity = 0;
+            int zeroIndex = NbRestValues;
+
+            vector<int> tempCapacity(capacity.begin(), capacity.begin() + NbValues);
+            vector<int> tempDemand(demand.begin(), demand.begin() + NbValues);
+            vector<string> tempUnionVarDomain(UnionVarDomain.begin(), UnionVarDomain.begin() + NbValues);
+
+            for (int valIndex = 0; valIndex < NbValues; ++valIndex) {
+                int dst = (tempCapacity[valIndex] == 0) ? zeroIndex++ : restCapacity++;
+                capacity[dst] = tempCapacity[valIndex];
+                demand[dst] = tempDemand[valIndex];
+                UnionVarDomain[dst] = tempUnionVarDomain[valIndex];
+                mapDomainValToIndex[tempUnionVarDomain[valIndex]] = dst;
+            }
+
+            NbValues = NbRestValues;
+            rebuildVarMapping();
+        }
+
+        for (int valIndex = 0; valIndex < NbValues; ++valIndex) {
+            StoreCurrentCapacity[valIndex] = capacity[valIndex];
+        }
+
+        // If more values than variables, cost matrix is not square
+        if ((Gcc_NbValues < NbValues && sumlb == 0) || sumub > arity_) {
+            isSquare = false;
+            LocalSquare  = 0;
+            // Initialize extended cost vector
+            deltaCosts.assign(NbValues, MIN_COST);
+        }
+        if (!isSquare) {
+            int nbDelta = 0;
+            file >> nbDelta;
+            if (nbDelta > 0) {
+                for (int v = 0; v < nbDelta; v++) {
+                    Value value;
+                    Cost delta;
+                    file >> value;
+                    file >> delta;
+                    for (int varIndex = 0; varIndex < arity_; ++varIndex) {
+                        auto* variable = scope[varIndex];
+                        if (variable->canbe(mapValuetempValue[value])) {
+                            int idx = unionIndex(variable->getValueName(variable->toIndex(mapValuetempValue[value])));
+                            if (idx < 0)
+                                continue;
+                            deltaCosts[idx] = delta;
+                            break;
+                        }
+                    }
+                }
+                Cost SumCostsProjectVar = 0, Lb = 0;
+                file >> Lb;
+                file >> SumCostsProjectVar;
+                lb += Lb;
+                sumcostsprojectonvar += SumCostsProjectVar;
+            }
+        }
+    }
+
+    bool extension() const FINAL { return false; } // TODO: allows functional variable elimination but no other preprocessing
+    bool isGCC() const FINAL { return true; } // this constraint is a gcc
+    bool isGCCSquare() const FINAL { return isSquare; } // true if the sum of the upper capacities == #variables
+
+    // Returns the lower and upper capacities of every value
+    const map<Value, pair<int, int>>& getBounds() const { return bounds; }
+
+    // Cost of a forbidden tuple
+    Cost getDefCost() FINAL { return MAX_COST; }
+
+    // Global conflict weight (weighted degree heuristics)
+    Long getConflictWeight() const override { return Constraint::getConflictWeight(); }
+    // Conflict weight of the variable at position varIndex (its own weight + the constraint weight)
+    Long getConflictWeight(int varIndex) const override
+    {
+        assert(varIndex >= 0);
+        assert(varIndex < arity_);
+        return conflictWeights[varIndex] + Constraint::getConflictWeight();
+    }
+    // Increases the conflict weights after a contradiction caused by constraint 'from'
+    void incConflictWeight(Constraint* from) override
+    {
+        assert(from != NULL);
+        if (from == this) {
+            // The contradiction comes from this constraint
+            if (getNonAssigned() == arity_ || deconnected()) {
+                if (arity_ < (int)wcsp->numberOfVariables()) { // SdG: no need to increase weightedDegree of all problem variables
+                    Constraint::incConflictWeight(1);
+                }
+            } else {
+                // Increase the weight of the assigned variables
+                for (int i = 0; i < arity_; i++) {
+                    auto* variable = scope[i];
+                    if (!variable->unassigned()) {
+                        conflictWeights[i]++;
+                    }
+                }
+            }
+        } else if (deconnected()) {
+            // The contradiction comes from another constraint: increase the weight of the variables in common
+            for (int i = 0; i < from->arity(); i++) {
+                int index = getIndex(from->getVar(i));
+                if (index >= 0) { // the last conflict constraint may be derived from two binary constraints (boosting search), each one derived from an n-ary constraint with a scope which does not include parameter constraint from
+                    assert(index < arity_);
+                    conflictWeights[index]++;
+                }
+            }
+        }
+    }
+    // Resets all conflict weights to zero
+    void resetConflictWeight() override
+    {
+        conflictWeights.assign(conflictWeights.size(), 0);
+        Constraint::resetConflictWeight();
+    }
+
+    /// \brief returns true if constraint always satisfied and has (less than) zero cost only
+    // bool universal(Cost zero = MIN_COST) override;
+
+    // Returns true if the binary constraint ctr is implied by this gcc
+    // (i.e. ctr has zero cost on every pair of different values, or when the value has an upper capacity >= 2)
+    bool implies(Constraint* ctr) FINAL
+    {
+        if (scopeIncluded(ctr) && ctr->isBinary()) {
+            BinaryConstraint* bctr = (BinaryConstraint*)ctr;
+            EnumeratedVariable* x = (EnumeratedVariable*)(bctr->getVar(0));
+            EnumeratedVariable* y = (EnumeratedVariable*)(bctr->getVar(1));
+            if (x->isValueNames() && y->isValueNames()) {
+                // Values are compared by name
+                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
+                    for (EnumeratedVariable::iterator itery = y->begin(); itery != y->end(); ++itery) {
+                        if ((x->getValueName(x->toIndex(*iterx)) != y->getValueName(y->toIndex(*itery)) || bounds.find(*iterx) == bounds.end() || bounds[*iterx].second >= 2) && bctr->getCost(*iterx, *itery) > MIN_COST) {
+                            return false;
+                        }
+                    }
+                }
+            } else {
+                // Values are compared directly
+                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
+                    for (EnumeratedVariable::iterator itery = y->begin(); itery != y->end(); ++itery) {
+                        if ((*iterx != *itery || bounds.find(*iterx) == bounds.end() || bounds[*iterx].second >= 2) && bctr->getCost(*iterx, *itery) > MIN_COST) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // Projects the gcc (forbidden equal values for values with upper capacity 1) onto the binary constraint ctr included in its scope
+    void projects(Constraint* ctr) FINAL
+    {
+        if (scopeIncluded(ctr) && ctr->isBinary()) {
+            BinaryConstraint* bctr = (BinaryConstraint*)ctr;
+            EnumeratedVariable* x = (EnumeratedVariable*)(bctr->getVar(0));
+            EnumeratedVariable* y = (EnumeratedVariable*)(bctr->getVar(1));
+            Cost mult_ub = (wcsp->getUb() < (MAX_COST / MEDIUM_COST)) ? (max(LARGE_COST, wcsp->getUb() * MEDIUM_COST)) : wcsp->getUb();
+            if (x->isValueNames() && y->isValueNames()) {
+                // Values are matched by name
+                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
+                    string s = x->getValueName(x->toIndex(*iterx));
+                    unsigned int yindex = y->toIndex(s);
+                    Value yval = y->toValue(yindex);
+                    if (bounds.find(*iterx) != bounds.end() && bounds[*iterx].second == 1 && y->canbe(yval) && !CUT(bctr->getCost(*iterx, yval), wcsp->getUb())) {
+                        bctr->addcost(*iterx, yval, mult_ub - bctr->getCost(*iterx, yval));
+                    }
+                }
+            } else {
+                // Values are matched directly
+                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
+                    if (bounds.find(*iterx) != bounds.end() && bounds[*iterx].second == 1 && y->canbe(*iterx) && !CUT(bctr->getCost(*iterx, *iterx), wcsp->getUb())) {
+                        bctr->addcost(*iterx, *iterx, mult_ub - bctr->getCost(*iterx, *iterx));
+                    }
+                }
+            }
+        }
+    }
+
+    // Returns the cost of the tuple s (0 if it satisfies the cardinalities, else the upper bound or a relaxed cost)
+    Cost eval(const Tuple& s) override
+    {
+        // returns the cost of the corresponding assignment s
+        if (LocalSquare) {
+            Cost res = MIN_COST;
+            Cost nbsame = 0; // number of violations (forbidden values or capacity exceeded)
+            vector<int> countUsed(NbValues, 0);
+            for (int varIndex = 0; varIndex < arity_; varIndex++) {
+                int valIndex = unionIndex(scope[varIndex]->getValueName(s[varIndex]));
+                if (valIndex < 0) { // forbidden value (removed from the union)
+                    nbsame++;
+                    continue;
+                }
+                countUsed[valIndex]++;
+                if (countUsed[valIndex] > capacity[valIndex]) {
+                    nbsame++;
+                }
+
+            }
+            if (sumlb > 0) {
+                for (int valIndex = 0; valIndex < NbValues; valIndex++) {
+                    if (countUsed[valIndex] < demand[valIndex]) {
+                        nbsame += (demand[valIndex] - countUsed[valIndex]);
+                    }
+                }
+            }
+            if (nbsame > 0) {
+                if (nbsame > 0 && Original_ub < wcsp->getUb() && 1.0L * Original_ub * nbsame < wcsp->getUb()) {
+                    res = Original_ub * nbsame; // VNS-like methods may exploit a relaxation of the constraint
+                } else {
+                    res = wcsp->getUb();
+                }
+            }
+            assert(res <= wcsp->getUb());
+            assert(res >= MIN_COST);
+            return res;
+        }
+
+        // Non-square case: the cost also includes the extended unary costs
+        Cost res = 0;
+        Cost nbsame = 0; // number of violations
+        vector<int> countUsed(NbValues, 0);
+        for (int varIndex = 0; varIndex < arity_; varIndex++) {
+            int valIndex = unionIndex(scope[varIndex]->getValueName(s[varIndex]));
+            if (valIndex < 0) { // forbidden value (removed from the union)
+                nbsame++;
+                continue;
+            }
+            countUsed[valIndex]++;
+            if (countUsed[valIndex] > capacity[valIndex]) {
+                nbsame++;
+            }
+        }
+        if (sumlb > 0) {
+            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
+                if (countUsed[valIndex] < demand[valIndex]) {
+                    nbsame += (demand[valIndex] - countUsed[valIndex]);
+                }
+            }
+        }
+
+        if (nbsame == 0) {
+            if (sumlb == 0) {
+                for (int valIndex = 0; valIndex < NbValues; valIndex++) {
+                    res += (capacity[valIndex] - countUsed[valIndex]) * deltaCosts[valIndex];
+                }
+            }
+            if (sumlb > 0) {
+                res = -lb + sumcostsprojectonvar;
+                for (int valIndex = 0; valIndex < NbValues; valIndex++) {
+                    res += countUsed[valIndex] * (deltaCosts[valIndex]);
+                }
+            }
+        }
+
+        if (nbsame > 0 || res > wcsp->getUb()) {
+            if (nbsame > 0 && Original_ub < wcsp->getUb() && 1.0L * Original_ub * nbsame < wcsp->getUb()) {
+                res = Original_ub * nbsame; // VNS-like methods may exploit a relaxation of the constraint
+            } else {
+                res = wcsp->getUb();
+            }
+        }
+        assert(res <= wcsp->getUb());
+        assert(res >= MIN_COST);
+        return res;
+    }
+
+    Cost getMaxFiniteCost() override ///< \brief returns the maximum finite cost for any valid tuple less than wcsp->getUb()
+    {
+        if (isSquare)
+            return MIN_COST;
+        Cost sumdelta = abs(-lb + sumcostsprojectonvar);
+        Cost m = *max_element(deltaCosts.begin(), deltaCosts.end());
+        if (m > MIN_COST)
+            sumdelta += m;
+        if (CUT(sumdelta, wcsp->getUb()))
+            return MAX_COST;
+        else
+            return sumdelta;
+    }
+
+    // Returns the extended unary cost of value val for the variable at position index (always 0 in the square case)
+    Cost getCost(int index, Value val)
+    {
+        assert(index >= 0 && index < arity_);
+        if (isSquare)
+            return MIN_COST;
+        // deltaCosts is indexed by the position of the value name in UnionVarDomain
+        int idx = unionIndex(scope[index]->getValueName(scope[index]->toIndex(val)));
+        if (idx < 0)
+            return MIN_COST;
+        return deltaCosts[idx];
+    }
+
+    double computeTightness() override { return 0; } // TODO: compute factorial(n)/(n**n)?
+
+    // TODO: needed for dominance test by DEE
+    // pair<pair<Cost, Cost>, pair<Cost, Cost>> getMaxCost(int index, Value a, Value b)
+
+    // Updates the initial upper bound (used to compute the cost of a violation)
+    void setInfiniteCost(Cost ub) override
+    {
+        Original_ub = min(ub, Original_ub);
+    }
+
+    // Called when the variable at position varIndex is assigned: disconnects it and either projects the
+    // constraint into an n-ary cost function (few variables left) or propagates it
+    void assign(int varIndex) override
+    {
+        if (ToulBar2::verbose >= 7) {
+            cout << "assign " << scope[varIndex]->getName() << " in " << *this << endl;
+        }
+        if (connected(varIndex)) {
+            deconnect(varIndex);
+            assert(getNonAssigned() >= 0);
+            if (getNonAssigned() <= NARYPROJECTIONSIZE && (getNonAssigned() <= 1 || prodInitDomSize <= NARYPROJECTIONPRODDOMSIZE || maxInitDomSize <= NARYPROJECTION3MAXDOMSIZE || (getNonAssigned() == 2 && maxInitDomSize <= NARYPROJECTION2MAXDOMSIZE))) {
+                deconnect();
+                projectNary();
+            } else {
+                // TODO: incremental bound propagation
+                // remove the assigned value in other domains
+                Value value = scope[varIndex]->getValue();
+                auto* variable = scope[varIndex];
+                current_vars[varIndex] = 0;
+                int valIndex = unionIndex(variable->getValueName(variable->toIndex(value)));
+                if(StoreCurrentCapacity[valIndex] > 0){
+                    StoreUsed[valIndex] = StoreUsed[valIndex] + 1;
+                    StoreCurrentCapacity[valIndex] = StoreCurrentCapacity[valIndex] - 1;
+                    if(StoreCurrentCapacity[valIndex] == 0){
+                        for (int i = 0; i < arity_; i++) {
+                            if (i != varIndex && scope[i]->unassigned() && scope[i]->canbe(value)) {
+                                scope[i]->remove(value);
+                            }
+                        }
+                    }   
+                } else {
+                    wcsp->revise(this);
+                    THROWCONTRADICTION;
+                }
+                propagate();
+                if (ToulBar2::FullEAC)
+                    reviseEACGreedySolution();
+            }
+        }
+    }
+
+
+  // Greedy feasible assignment for a zero cost matrix: demands (lower bounds) first, then capacities (upper bounds).
     // varIdx / valIdx map local indices to scope / UnionVarDomain indices (nullptr = identity).
     // Feasibility (sum of demands <= nbVars <= sum of capacities) must already be checked.
     void fillFeasibleSupport(int nbVars, const int* varIdx, int nbVals, const int* valIdx,
@@ -272,12 +902,17 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
     // constraint cannot be violated anymore: the constraint is disconnected.
     void deconnectIfAlwaysSatisfied(const vector<int>& cap, int nbVals, int nbVars)
     {
-        if (isSquare)
+        if (LocalSquare)
             return;
         for (int valIndex = 0; valIndex < nbVals; valIndex++) {
             if (cap[valIndex] < nbVars)
                 return;
         }
+        if (any_of(deltaCosts.begin(), deltaCosts.begin() + NbValues,
+                [](Cost d) { return d != MIN_COST; }))
+            return;
+        if (sumlb > 0 && -lb + sumcostsprojectonvar != MIN_COST)
+            return;
         if (ToulBar2::verbose > 0)
             cout << "GCC SATISFIED\n";
         deconnect();
@@ -352,7 +987,7 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
     // reduced-cost filtering must be enabled, and the problem must be square (all the value capacities are saturated)
     bool residualGraphEnabled() const
     {
-        return FiltLevel > 0 && isSquare;
+        return FiltLevel > 0 && LocalSquare;
     }
 
     /**
@@ -691,7 +1326,7 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
                 if (value != WRONG_VAL && variable->canbe(value)) {
                     if (ToulBar2::verbose > 0)
                         cout << "GAC REMOVE VALUE " << value << " from " << variable->getName() << endl;
-                    ExtOrProJ(varIndex, value, -newCurrentUb); // project an infinite cost on this value
+                    variable->project(value, newCurrentUb, true);  // project an infinite cost on this value
                 }
                 varInd = -1; // mark arc for removal
             }
@@ -1026,7 +1661,7 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
                     if (value != WRONG_VAL && variable->canbe(value)) {
                         if (ToulBar2::verbose > 0)
                             cout << "REMOVE VALUE " << value << " from " << variable->getName() << endl;
-                        ExtOrProJ(varIndex, value, -newCurrentUb); // SdG: project infinite cost on this value and avoid to skip and reenter the GCC constraint without finishing the current filtering
+                        variable->project(value, newCurrentUb, true); // SdG: project infinite cost on this value and avoid to skip and reenter the GCC constraint without finishing the current filtering
                     }
                 }
             }
@@ -1093,36 +1728,40 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
     }
 
     // Non-square case, partial assignment: updates the extended unary costs (deltaCosts) from the LAP duals
-    // and adjusts TotalCost (the lower bound that can be projected). Throws a contradiction if it exceeds current_ub.
-    void updateDeltaCostsPartial(Cost& TotalCost, Cost current_ub, int sumubtemp )
+    // and adjusts TotalCost (the lower bound that can be projected). Throws a contradiction if it reaches current_ub.
+    // Precondition: !LocalSquare, hence sumubtemp > NbNoAssigned.
+    void updateDeltaCostsPartial(Cost& TotalCost, Cost current_ub, int sumubtemp)
     {
+        assert(!LocalSquare);
+        assert(sumubtemp > NbNoAssigned);
+
         if (sumlb == 0) {
-            Cost mindelta = ReduceCostRow[NbNoAssigned];
+            Cost mindelta = ReduceCostRow[NbNoAssigned]; // dual of the dummy row
             for (int valInd = 0; valInd < NbNoAssignedVal; ++valInd) {
                 int valIndex = NoAssignedVal[valInd];
-                if (capacity[valIndex] > 0)
-                    deltaCosts[valIndex] -= (ReduceCostCol[valInd] + mindelta);
+                deltaCosts[valIndex] -= (ReduceCostCol[valInd] + mindelta);
             }
             if (mindelta > 0) {
-                TotalCost += mindelta * (sumubtemp - NbNoAssigned  - 1);
-                if (TotalCost >= current_ub) {
-                    wcsp->revise(this);
-                    THROWCONTRADICTION;
-                }
+                TotalCost += mindelta * (sumubtemp - NbNoAssigned - 1);
             }
         } else {
             Cost assignedPart = MIN_COST;
             for (int valInd = 0; valInd < NbNoAssignedVal; ++valInd) {
                 int valIndex = NoAssignedVal[valInd];
-                if (capacity[valIndex] > 0) {
-                    deltaCosts[valIndex] += ReduceCostCol[valInd];
-                    assignedPart += ReduceCostCol[valInd] * (capacity[valIndex] - CurrentCapacity[valIndex]);
-                }
+                deltaCosts[valIndex] += ReduceCostCol[valInd];
+                assignedPart += ReduceCostCol[valInd] * StoreUsed[valIndex];
             }
             sumcostsprojectonvar -= assignedPart;
         }
+
+        // both cases: row duals of the real variables (the dummy row is excluded)
         for (int varInd = 0; varInd < NbNoAssigned; ++varInd)
             sumcostsprojectonvar += ReduceCostRow[varInd];
+
+        if (TotalCost >= current_ub) {
+            wcsp->revise(this);
+            THROWCONTRADICTION;
+        }
     }
 
     // Non-square case, all variables: updates the extended unary costs (deltaCosts) from the LAP duals
@@ -1150,6 +1789,27 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
         }
     }
 
+
+    void switchToLocalSquare()
+    {
+        Cost res = (sumlb > 0) ? -lb + sumcostsprojectonvar : MIN_COST;
+        for (int v = 0; v < NbValues; ++v) {
+            int count = StoreUsed[v] + StoreCurrentCapacity[v]; 
+            int coef = (sumlb > 0) ? count : capacity[v] - count;
+            res += coef * deltaCosts[v];
+            deltaCosts[v] = MIN_COST;
+        }
+        lb = MIN_COST;
+        sumcostsprojectonvar = MIN_COST;
+        LocalSquare = 1;
+        assert(res >= MIN_COST);
+        if (res >= wcsp->getUb() - wcsp->getLb()) {
+            wcsp->revise(this);
+            THROWCONTRADICTION;
+        }
+        projectLB(res);
+    }
+
     /**
      * @brief Some variables are assigned (same domains):
      *        reduces the problem to the unassigned variables and the values with remaining capacity,
@@ -1158,6 +1818,7 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
     void propagatePartialAssignment()
     {
         // Collect the values with a remaining capacity, with their remaining capacity and demand
+        Cost current_ub = wcsp->getUb() - wcsp->getLb();
         vector<int> NoAsscapacity;
         vector<int> NoAssdemand;
         NbNoAssignedVal = 0;
@@ -1171,35 +1832,102 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
                 AssignedVar[NbAssigned++] =  varIndex;         
             }
         }
+
         int sumlbtemp = 0;
         int sumubtemp = 0;
+        int sumlbtemp2 = sumlb;
+        int newCapacity;
+        int newDemand;
+        int Totalmandatory = 0;
         for (int valIndex = 0; valIndex < NbValues; ++valIndex) {
             CurrentCapacity[valIndex] = StoreCurrentCapacity[valIndex];
+            if(!isSquare && sumlb > 0){
+                Totalmandatory += max((StoreUsed[valIndex] - demand[valIndex]),0);
+            }
+        }
+        sumlbtemp2 += Totalmandatory;
+        if (sumlbtemp2 > arity_){
+            wcsp->revise(this);
+            THROWCONTRADICTION;
+        }
+        for (int valIndex = 0; valIndex < NbValues; ++valIndex) {
             if (CurrentCapacity[valIndex] > 0) {
-                NoAssignedVal[NbNoAssignedVal++] = valIndex;
-                NoAsscapacity.push_back(CurrentCapacity[valIndex]);
-                sumubtemp += CurrentCapacity[valIndex];
-                int lbcap = 0;
-                if (sumlb > 0) {
-                    lbcap = max(0, demand[valIndex] - (capacity[valIndex] - CurrentCapacity[valIndex]));
-                    sumlbtemp += lbcap;
+                bool dead = true;
+                for (int varInd = 0; varInd < NbNoAssigned && dead; ++varInd) {
+                    const int varIndex = NoAssignedVar[varInd];
+                    const Value value = toVarValue(varIndex, valIndex);
+                    if (value != WRONG_VAL && scope[varIndex]->canbe(value) && scope[varIndex]->getCost(value) < current_ub)
+                        dead = false;
                 }
-                NoAssdemand.push_back(lbcap);
+                if (dead) {
+                    if (isSquare || (sumlb > 0 && demand[valIndex] > StoreUsed[valIndex])){
+                        wcsp->revise(this);
+                        THROWCONTRADICTION;
+                    }
+                    StoreCurrentCapacity[valIndex] = 0;
+                    CurrentCapacity[valIndex] = 0;
+                    continue;
+                }
+                if(!isSquare && sumlb > 0) {
+                    int usedCapacity = StoreUsed[valIndex];
+                    int mandatory =  max((usedCapacity - demand[valIndex]),0);
+                    newCapacity = min(CurrentCapacity[valIndex], max(((arity_  - ( sumlbtemp2 -  mandatory - demand[valIndex])) - usedCapacity ),0));
+                    newDemand = max((demand[valIndex] - usedCapacity),0);
+                    if(newDemand > newCapacity){
+                        wcsp->revise(this);
+                        THROWCONTRADICTION;
+                    }
+                    
+                    StoreCurrentCapacity[valIndex] = newCapacity;
+                    CurrentCapacity[valIndex] = newCapacity;
+                    if(newCapacity == 0 ){
+                        for (int varInd = 0; varInd < NbNoAssigned; ++varInd) {
+                            int varIndex = NoAssignedVar[varInd];
+                            auto* variable = scope[varIndex];
+                            Value value = toVarValue(varIndex, valIndex);
+                            if (value != WRONG_VAL && variable->canbe(value)) {
+                                if (ToulBar2::verbose > 0)
+                                    cout << "VALUE LB CAPACITY REMOVE VALUE " << value << " from " << variable->getName() << endl;
+                                variable->project(value, current_ub, true); // project an infinite cost on this value
+                            }
+                        }
+                    }else {
+                        NoAssignedVal[NbNoAssignedVal++] = valIndex;
+                        NoAsscapacity.push_back(newCapacity);
+                        NoAssdemand.push_back(newDemand);
+                        sumubtemp += newCapacity;
+                        sumlbtemp += newDemand;
+                    }
+                }
+                else{
+                    NoAssignedVal[NbNoAssignedVal++] = valIndex;
+                    NoAsscapacity.push_back(CurrentCapacity[valIndex]);
+                    sumubtemp += CurrentCapacity[valIndex];
+                    NoAssdemand.push_back(0);
+                }
             }
         }
 
-        if (NbNoAssignedVal == 0 || sumlbtemp > NbNoAssigned || sumubtemp < NbNoAssigned)
+
+        if (sumlbtemp > NbNoAssigned || sumubtemp < NbNoAssigned){
+            wcsp->revise(this);
             THROWCONTRADICTION;
+        }
+
+        if (!LocalSquare && sumubtemp == NbNoAssigned) {
+            switchToLocalSquare();
+            current_ub = wcsp->getUb() - wcsp->getLb();
+        }
 
         // Initialize cost matrix (rows = unassigned variables, columns = values with remaining capacity) for the Jonker algorithm
-        Cost current_ub = wcsp->getUb() - wcsp->getLb();
         auto idx = [this](int var, int col) { return (size_t)var * NbNoAssignedVal + col; };
 
-        for (int varInd = 0; varInd < NbNoAssigned; ++varInd) {
-            int varIndex = NoAssignedVar[varInd];
-            auto* variable = scope[varIndex];
-            for (int valInd = 0; valInd < NbNoAssignedVal; ++valInd) {
-                Value val = toVarValue(varIndex, NoAssignedVal[valInd]);
+        for (int valInd = 0; valInd < NbNoAssignedVal; ++valInd) {
+            int valIndex = NoAssignedVal[valInd];
+            for (int varInd = 0; varInd < NbNoAssigned; ++varInd) {
+                int varIndex = NoAssignedVar[varInd];
+                auto* variable = scope[varIndex];
+                Value val = toVarValue(varIndex, valIndex);
                 if (val != WRONG_VAL && variable->canbe(val)) {
                     auto valCost = variable->getCost(val);
                     costMatrix[idx(varInd, valInd)] = valCost < current_ub ? valCost : current_ub;
@@ -1212,13 +1940,13 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
         if (any_of(costMatrix.begin(), costMatrix.begin() + NbNoAssigned * NbNoAssignedVal, [](auto x) { return x > MIN_COST; })) {
             // Solve assignment problem using Jonker algorithm
             Cost TotalCost;
-            if (!isSquare) {
+            if (!LocalSquare) {
                 if (sumlb == 0) {
                     // dummy row with the extended unary costs
                     for (int valInd = 0; valInd < NbNoAssignedVal; ++valInd)
                         costMatrix[idx(NbNoAssigned, valInd)] = deltaCosts[NoAssignedVal[valInd]];
                     TotalCost = lapjv_ub(NbNoAssigned + 1, NbNoAssignedVal, costMatrix, rowSol, ReduceCostRow, ReduceCostCol, current_ub, NoAsscapacity, findConflict);
-                } else {
+                }  else{
                     TotalCost = lapjv_gcc(NbNoAssigned, NbNoAssignedVal, costMatrix, rowSol, ReduceCostRow, ReduceCostCol, current_ub, NoAsscapacity, NoAssdemand, findConflict);
                 }
             } else {
@@ -1231,11 +1959,11 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
                 storePartialAssignment();
 
                 if (TotalCost > 0 || (any_of(ReduceCostRow, ReduceCostRow + NbNoAssigned, [](auto x) { return x > MIN_COST; }))) {
-                    if (!isSquare)
+                    if (!LocalSquare)
                         updateDeltaCostsPartial(TotalCost, current_ub, sumubtemp);
 
                     // Square case: move the duals to the relative interior of the dual optimizers
-                    if (relativeInterior && isSquare)
+                    if (relativeInterior && LocalSquare)
                         makeDualRelativeInterior(NbNoAssigned, NbNoAssignedVal, NoAsscapacity, current_ub, idx);
 
                     // Update the lower bound with the Jonker algorithm's total cost
@@ -1335,619 +2063,6 @@ class GlobalCardinalityConstraint : public AbstractNaryConstraint {
             updateAllSupports();
             if(sumlb == 0)
                 deconnectIfAlwaysSatisfied(capacity, NbValues, arity_);
-        }
-    }
-
-public:
-    GlobalCardinalityConstraint(const GlobalCardinalityConstraint&) = delete; // owns raw arrays
-    GlobalCardinalityConstraint& operator=(const GlobalCardinalityConstraint&) = delete;
-
-    // Constructor for the GlobalCardinalityConstraint class
-    GlobalCardinalityConstraint(WCSP* wcsp, EnumeratedVariable** scope_in, int arity_in)
-        : AbstractNaryConstraint(wcsp, scope_in, arity_in)
-        , Original_ub(wcsp->getUb())
-        , lb(0)
-        , assigneddeltas(0)
-        , sumcostsprojectonvar(0)
-        , storeAssignment(false)
-        , NbValues(0)
-        , NbAssigned(0)
-        , NbNoAssigned(arity_in)
-        , FiltLevel(0.0)
-    {
-        if (arity_in > 0) {
-            SameDomain = true;
-            isSquare = true;
-            unordered_set<string> seen;
-            vector<string> TempUnionVarDomain;
-            NbValues = 0;
-            int DomainSize;
-            int varIndex = 0;
-            // add dummy value names needed by GCC
-            for (int var_ind = 0; var_ind < arity_in; var_ind++) {
-                auto* variable = scope[var_ind];
-                if (variable->isValueNames())
-                    continue;
-                for (int val_ind = 0; val_ind < (int)variable->getDomainInitSize(); val_ind++) {
-                    variable->addValueName(string("v") + to_string(variable->toValue(val_ind)));
-                }
-            }
-            conflictWeights.push_back(0);
-
-            // Get the domain size of the first variable
-            auto* variable = scope[varIndex];
-            DomainSize = (int)variable->getDomainInitSize();
-            VarDomainSize.push_back(DomainSize);
-
-            // Collect values from the first variable's domain
-            for (int valIndex = 0; valIndex < DomainSize; valIndex++) {
-                if (seen.insert(variable->getValueName(valIndex)).second) {
-                    TempUnionVarDomain.push_back(variable->getValueName(valIndex));
-                    NbValues++;
-                }
-            }
-
-            // Repeat for the rest of the variables
-            for (int varIndex = 1; varIndex < arity_in; varIndex++) {
-                conflictWeights.push_back(0);
-                auto* variable = scope[varIndex];
-                DomainSize = (int)variable->getDomainInitSize();
-                VarDomainSize.push_back(DomainSize);
-                if (VarDomainSize[varIndex - 1] != VarDomainSize[varIndex])
-                    SameDomain = false;
-
-                // Add only new unique values to the union
-                for (int valIndex = 0; valIndex < DomainSize; valIndex++) {
-                    if (seen.insert(variable->getValueName(valIndex)).second) {
-                        TempUnionVarDomain.push_back(variable->getValueName(valIndex));
-                        NbValues++;
-                        SameDomain = false; // Different domains detected
-                    }
-                }
-            }
-
-            // Value names really present in the initial domain of each variable
-            vector<unordered_set<string>> varNames(arity_in);
-            for (int vi = 0; vi < arity_in; vi++) {
-                for (int k = 0; k < (int)scope[vi]->getDomainInitSize(); k++) {
-                    varNames[vi].insert(scope[vi]->getValueName(k));
-                }
-            }
-
-            // Keep a value only if at least one variable can still take it with a finite unary cost.
-            // Values that nobody can take (removed, or unary cost >= ub) are erased from the union.
-            int tempNbValues = 0;
-            Cost Max_cost = wcsp->getUb();
-            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
-                const string& name = TempUnionVarDomain[valIndex];
-                for (int vi = 0; vi < arity_in; vi++) {
-                    if (!varNames[vi].count(name))
-                        continue;
-                    auto* var = scope[vi];
-                    Value value = var->toValue(var->toIndex(name));
-                    if (var->canbe(value) && (var->getCost(value) < Max_cost)) {
-                        UnionVarDomain.push_back(name);
-                        mapDomainValToIndex[name] = tempNbValues;
-                        ++tempNbValues;
-                        break;
-                    }
-                }
-            }
-            NbValues = tempNbValues;
-
-            // Map each (variable, unified value) to the index of the value in the variable's own domain
-            // (also recomputes VarDomainSize as the number of kept values of each variable)
-            rebuildVarMapping();
-
-            // Percentage of variables used as Dijkstra sources in reduced-cost filtering (0 = disabled)
-            int rate = ToulBar2::ReducedCostsFiltering;
-            if (rate > 0)
-                FiltLevel = rate / 100.0;
-
-            // Relative-interior dual solution (applied only in the square case, see makeDualRelativeInterior)
-            if (ToulBar2::RelativeInteriorSolution > 0)
-                relativeInterior = true;
-
-            // Initialize
-            storeLastAssignment = vector<StoreValue>(arity_in, StoreValue(WRONG_VAL));
-            NoAssignedVar = vector<int>(arity_in, -1);
-            capacity = vector<int>(NbValues, arity_in);
-            CurrentCapacity = vector<int>(NbValues, 0);
-            StoreCurrentCapacity = vector<StoreInt>(NbValues, 0);
-            current_vars = vector<StoreInt>(arity_in, 1);
-            demand = vector<int>(NbValues, 0);
-            NoAssignedVal = vector<int>(NbValues, -1);
-            AssignedVar = vector<int>(arity_in, -1);
-            costMatrix = vector<Cost>((arity_in + 1) * NbValues, MAX_COST);
-            ReduceCostMatrix = vector<Cost>(arity_in * NbValues, MAX_COST);
-
-            // Allocate memory
-            rowSol = new int[arity_ + 1];
-            ReduceCostRow = new Cost[arity_ + 1];
-            ReduceCostCol = new Cost[NbValues];
-
-        } else {
-            deconnect();
-        }
-    }
-
-    // Destructor: frees the arrays used by the LAP solver
-    virtual ~GlobalCardinalityConstraint()
-    {
-        delete[] rowSol;
-        delete[] ReduceCostRow;
-        delete[] ReduceCostCol;
-    }
-
-    // Reads the parameters of the constraint from a WCSP file: bounds of each value, removed values and (non-square case) extended unary costs
-    void read(istream& files) // TODO: add a parameter for controlling the level of propagation if necessary
-    {
-        string line;
-        getline(files, line);
-        stringstream file(line);
-
-        Gcc_NbValues = 0;
-        sumlb = 0;
-        sumub = 0;
-        int lower = 0;
-        int upper = 0;
-        file >> Gcc_NbValues;
-        Cost Max_cost = wcsp->getUb();
-        unordered_map<Value, Value> mapValuetempValue;
-
-        vector<Value> ListValTemp;
-        ListValTemp.reserve(Gcc_NbValues);
-        for (int v = 0; v < Gcc_NbValues; v++) {
-            Value valueTemp;
-            file >> valueTemp;
-            file >> lower;
-            sumlb += lower;
-            file >> upper;
-            if (lower > upper)
-                THROWCONTRADICTION;
-            sumub += upper;
-            boundsTemp[valueTemp] = { lower, upper };
-            ListValTemp.push_back(valueTemp);
-        }
-
-        // Values removed from the domains
-        int Nb_removeValues = 0;
-        file >> Nb_removeValues;
-        vector<Value> ListremoveVal;
-        ListremoveVal.reserve(Nb_removeValues);
-        for (int val = 0; val < Nb_removeValues; val++) {
-            Value rmval;
-            file >> rmval;
-            ListremoveVal.push_back(rmval);
-        }
-
-        // Shift each value by the number of removed values smaller than it
-        vector<Value> ListVal;
-        ListVal.reserve(Gcc_NbValues);
-        for (int v = 0; v < Gcc_NbValues; v++) {
-            int distance = 0;
-            for (int r = 0; r < Nb_removeValues; r++) {
-                if (ListremoveVal[r] < ListValTemp[v])
-                    distance++;
-            }
-            ListVal.push_back(ListValTemp[v] - distance);
-        }
-
-        // Set capacity and demand of each listed value
-        for (int v = 0; v < Gcc_NbValues; v++) {
-            Value valueTemp = ListValTemp[v];
-            Value value = ListVal[v];
-            bounds[value] = boundsTemp[valueTemp];
-            mapValuetempValue[valueTemp] = value;
-            lower = bounds[value].first;
-            upper = bounds[value].second;
-
-            bool findval = false;
-            for (int varIndex = 0; varIndex < arity_; ++varIndex) {
-                auto* variable = scope[varIndex];
-                if (variable->canbe(value) && (variable->getCost(value) < Max_cost)) {
-                    int idx = unionIndex(variable->getValueName(variable->toIndex(value)));
-                    if (idx < 0)
-                        continue;
-                    capacity[idx] = upper;
-                    demand[idx] = lower;
-                    findval = true;
-                    break;
-                }
-            }
-
-            if (!findval) {
-                if (lower > 0) {
-                    THROWCONTRADICTION;
-                } else {
-                    sumub -= upper;
-                }
-            }
-        }
-        if (sumlb > arity_) {
-            THROWCONTRADICTION;
-        }
-        if (sumub < arity_ && Gcc_NbValues == NbValues) {
-            THROWCONTRADICTION;
-        }
-
-        // Values upper bound capacity update.
-        int zeroCapacity = 0;
-        if (sumlb > 0) {
-            int newCapacity;
-            int newsumub = 0;
-            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
-                newCapacity = min((arity_ - (sumlb - demand[valIndex])), capacity[valIndex]);
-                if (newCapacity <= 0) {
-                    capacity[valIndex] = 0;
-                    zeroCapacity++;
-                    Value value;
-                    for (int varIndex = 0; varIndex < arity_; varIndex++) {
-                        auto* variable = scope[varIndex];
-                        value = toVarValue(varIndex, valIndex);
-                        if (value != WRONG_VAL && variable->canbe(value)) {
-                            variable->project(value, wcsp->getUb(), true);
-                        }
-                    }
-                } else {
-                    capacity[valIndex] = capacity[valIndex] > newCapacity ? newCapacity : capacity[valIndex];
-                    newsumub += capacity[valIndex];
-                }
-            }
-            sumub = newsumub;
-        } else {
-            sumub = 0;
-            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
-                sumub += capacity[valIndex];
-                if (capacity[valIndex] <= 0) {
-                    zeroCapacity++;
-                    Value value;
-                    for (int varIndex = 0; varIndex < arity_; varIndex++) {
-                        auto* variable = scope[varIndex];
-                        value = toVarValue(varIndex, valIndex);
-                        if (value != WRONG_VAL && variable->canbe(value)) {
-                            variable->project(value, wcsp->getUb(), true);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (zeroCapacity > 0) {
-            // Move the values of null capacity at the end of the union: they are then ignored
-            int NbRestValues = NbValues - zeroCapacity;
-            int restCapacity = 0;
-            int zeroIndex = NbRestValues;
-
-            vector<int> tempCapacity(capacity.begin(), capacity.begin() + NbValues);
-            vector<int> tempDemand(demand.begin(), demand.begin() + NbValues);
-            vector<string> tempUnionVarDomain(UnionVarDomain.begin(), UnionVarDomain.begin() + NbValues);
-
-            for (int valIndex = 0; valIndex < NbValues; ++valIndex) {
-                int dst = (tempCapacity[valIndex] == 0) ? zeroIndex++ : restCapacity++;
-                capacity[dst] = tempCapacity[valIndex];
-                demand[dst] = tempDemand[valIndex];
-                UnionVarDomain[dst] = tempUnionVarDomain[valIndex];
-                mapDomainValToIndex[tempUnionVarDomain[valIndex]] = dst;
-            }
-
-            NbValues = NbRestValues;
-            rebuildVarMapping();
-        }
-
-        for (int valIndex = 0; valIndex < NbValues; ++valIndex) {
-            StoreCurrentCapacity[valIndex] = capacity[valIndex];
-        }
-
-        // If more values than variables, cost matrix is not square
-        if ((Gcc_NbValues < NbValues && sumlb == 0) || sumub > arity_) {
-            isSquare = false;
-            // Initialize extended cost vector
-            deltaCosts.assign(NbValues, MIN_COST);
-        }
-        if (!isSquare) {
-            int nbDelta = 0;
-            file >> nbDelta;
-            if (nbDelta > 0) {
-                for (int v = 0; v < nbDelta; v++) {
-                    Value value;
-                    Cost delta;
-                    file >> value;
-                    file >> delta;
-                    for (int varIndex = 0; varIndex < arity_; ++varIndex) {
-                        auto* variable = scope[varIndex];
-                        if (variable->canbe(mapValuetempValue[value])) {
-                            int idx = unionIndex(variable->getValueName(variable->toIndex(mapValuetempValue[value])));
-                            if (idx < 0)
-                                continue;
-                            deltaCosts[idx] = delta;
-                            break;
-                        }
-                    }
-                }
-                Cost SumCostsProjectVar = 0, Lb = 0;
-                file >> Lb;
-                file >> SumCostsProjectVar;
-                lb += Lb;
-                sumcostsprojectonvar += SumCostsProjectVar;
-            }
-        }
-    }
-
-    bool extension() const FINAL { return false; } // TODO: allows functional variable elimination but no other preprocessing
-    bool isGCC() const FINAL { return true; } // this constraint is a gcc
-    bool isGCCSquare() const FINAL { return isSquare; } // true if the sum of the upper capacities == #variables
-
-    // Returns the lower and upper capacities of every value
-    const map<Value, pair<int, int>>& getBounds() const { return bounds; }
-
-    // Cost of a forbidden tuple
-    Cost getDefCost() FINAL { return MAX_COST; }
-
-    // Global conflict weight (weighted degree heuristics)
-    Long getConflictWeight() const override { return Constraint::getConflictWeight(); }
-    // Conflict weight of the variable at position varIndex (its own weight + the constraint weight)
-    Long getConflictWeight(int varIndex) const override
-    {
-        assert(varIndex >= 0);
-        assert(varIndex < arity_);
-        return conflictWeights[varIndex] + Constraint::getConflictWeight();
-    }
-    // Increases the conflict weights after a contradiction caused by constraint 'from'
-    void incConflictWeight(Constraint* from) override
-    {
-        assert(from != NULL);
-        if (from == this) {
-            // The contradiction comes from this constraint
-            if (getNonAssigned() == arity_ || deconnected()) {
-                if (arity_ < (int)wcsp->numberOfVariables()) { // SdG: no need to increase weightedDegree of all problem variables
-                    Constraint::incConflictWeight(1);
-                }
-            } else {
-                // Increase the weight of the assigned variables
-                for (int i = 0; i < arity_; i++) {
-                    auto* variable = scope[i];
-                    if (!variable->unassigned()) {
-                        conflictWeights[i]++;
-                    }
-                }
-            }
-        } else if (deconnected()) {
-            // The contradiction comes from another constraint: increase the weight of the variables in common
-            for (int i = 0; i < from->arity(); i++) {
-                int index = getIndex(from->getVar(i));
-                if (index >= 0) { // the last conflict constraint may be derived from two binary constraints (boosting search), each one derived from an n-ary constraint with a scope which does not include parameter constraint from
-                    assert(index < arity_);
-                    conflictWeights[index]++;
-                }
-            }
-        }
-    }
-    // Resets all conflict weights to zero
-    void resetConflictWeight() override
-    {
-        conflictWeights.assign(conflictWeights.size(), 0);
-        Constraint::resetConflictWeight();
-    }
-
-    /// \brief returns true if constraint always satisfied and has (less than) zero cost only
-    // bool universal(Cost zero = MIN_COST) override;
-
-    // Returns true if the binary constraint ctr is implied by this gcc
-    // (i.e. ctr has zero cost on every pair of different values, or when the value has an upper capacity >= 2)
-    bool implies(Constraint* ctr) FINAL
-    {
-        if (scopeIncluded(ctr) && ctr->isBinary()) {
-            BinaryConstraint* bctr = (BinaryConstraint*)ctr;
-            EnumeratedVariable* x = (EnumeratedVariable*)(bctr->getVar(0));
-            EnumeratedVariable* y = (EnumeratedVariable*)(bctr->getVar(1));
-            if (x->isValueNames() && y->isValueNames()) {
-                // Values are compared by name
-                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
-                    for (EnumeratedVariable::iterator itery = y->begin(); itery != y->end(); ++itery) {
-                        if ((x->getValueName(x->toIndex(*iterx)) != y->getValueName(y->toIndex(*itery)) || bounds.find(*iterx) == bounds.end() || bounds[*iterx].second >= 2) && bctr->getCost(*iterx, *itery) > MIN_COST) {
-                            return false;
-                        }
-                    }
-                }
-            } else {
-                // Values are compared directly
-                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
-                    for (EnumeratedVariable::iterator itery = y->begin(); itery != y->end(); ++itery) {
-                        if ((*iterx != *itery || bounds.find(*iterx) == bounds.end() || bounds[*iterx].second >= 2) && bctr->getCost(*iterx, *itery) > MIN_COST) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            return true;
-        }
-        return false;
-    }
-
-    // Projects the gcc (forbidden equal values for values with upper capacity 1) onto the binary constraint ctr included in its scope
-    void projects(Constraint* ctr) FINAL
-    {
-        if (scopeIncluded(ctr) && ctr->isBinary()) {
-            BinaryConstraint* bctr = (BinaryConstraint*)ctr;
-            EnumeratedVariable* x = (EnumeratedVariable*)(bctr->getVar(0));
-            EnumeratedVariable* y = (EnumeratedVariable*)(bctr->getVar(1));
-            Cost mult_ub = (wcsp->getUb() < (MAX_COST / MEDIUM_COST)) ? (max(LARGE_COST, wcsp->getUb() * MEDIUM_COST)) : wcsp->getUb();
-            if (x->isValueNames() && y->isValueNames()) {
-                // Values are matched by name
-                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
-                    string s = x->getValueName(x->toIndex(*iterx));
-                    unsigned int yindex = y->toIndex(s);
-                    Value yval = y->toValue(yindex);
-                    if (bounds.find(*iterx) != bounds.end() && bounds[*iterx].second == 1 && y->canbe(yval) && !CUT(bctr->getCost(*iterx, yval), wcsp->getUb())) {
-                        bctr->addcost(*iterx, yval, mult_ub - bctr->getCost(*iterx, yval));
-                    }
-                }
-            } else {
-                // Values are matched directly
-                for (EnumeratedVariable::iterator iterx = x->begin(); iterx != x->end(); ++iterx) {
-                    if (bounds.find(*iterx) != bounds.end() && bounds[*iterx].second == 1 && y->canbe(*iterx) && !CUT(bctr->getCost(*iterx, *iterx), wcsp->getUb())) {
-                        bctr->addcost(*iterx, *iterx, mult_ub - bctr->getCost(*iterx, *iterx));
-                    }
-                }
-            }
-        }
-    }
-
-    // Returns the cost of the tuple s (0 if it satisfies the cardinalities, else the upper bound or a relaxed cost)
-    Cost eval(const Tuple& s) override
-    {
-        // returns the cost of the corresponding assignment s
-        if (isSquare) {
-            Cost res = MIN_COST;
-            Cost nbsame = 0; // number of violations (forbidden values or capacity exceeded)
-            vector<int> countUsed(NbValues, 0);
-            for (int varIndex = 0; varIndex < arity_; varIndex++) {
-                int valIndex = unionIndex(scope[varIndex]->getValueName(s[varIndex]));
-                if (valIndex < 0) { // forbidden value (removed from the union)
-                    nbsame++;
-                    continue;
-                }
-                countUsed[valIndex]++;
-                if (countUsed[valIndex] > capacity[valIndex]) {
-                    nbsame++;
-                }
-            }
-            if (nbsame > 0) {
-                if (nbsame > 0 && Original_ub < wcsp->getUb() && 1.0L * Original_ub * nbsame < wcsp->getUb()) {
-                    res = Original_ub * nbsame; // VNS-like methods may exploit a relaxation of the constraint
-                } else {
-                    res = wcsp->getUb();
-                }
-            }
-            assert(res <= wcsp->getUb());
-            assert(res >= MIN_COST);
-            return res;
-        }
-
-        // Non-square case: the cost also includes the extended unary costs
-        Cost res = 0;
-        Cost nbsame = 0; // number of violations
-        vector<int> countUsed(NbValues, 0);
-        for (int varIndex = 0; varIndex < arity_; varIndex++) {
-            int valIndex = unionIndex(scope[varIndex]->getValueName(s[varIndex]));
-            if (valIndex < 0) { // forbidden value (removed from the union)
-                nbsame++;
-                continue;
-            }
-            countUsed[valIndex]++;
-            if (countUsed[valIndex] > capacity[valIndex]) {
-                nbsame++;
-            }
-        }
-        if (sumlb > 0) {
-            for (int valIndex = 0; valIndex < NbValues; valIndex++) {
-                if (countUsed[valIndex] < demand[valIndex]) {
-                    nbsame += (demand[valIndex] - countUsed[valIndex]);
-                }
-            }
-        }
-
-        if (nbsame == 0) {
-            if (sumlb == 0) {
-                for (int valIndex = 0; valIndex < NbValues; valIndex++) {
-                    res += (capacity[valIndex] - countUsed[valIndex]) * deltaCosts[valIndex];
-                }
-            }
-            if (sumlb > 0) {
-                res = -lb + sumcostsprojectonvar;
-                for (int valIndex = 0; valIndex < NbValues; valIndex++) {
-                    res += countUsed[valIndex] * (deltaCosts[valIndex]);
-                }
-            }
-        }
-
-        if (nbsame > 0 || res > wcsp->getUb()) {
-            if (nbsame > 0 && Original_ub < wcsp->getUb() && 1.0L * Original_ub * nbsame < wcsp->getUb()) {
-                res = Original_ub * nbsame; // VNS-like methods may exploit a relaxation of the constraint
-            } else {
-                res = wcsp->getUb();
-            }
-        }
-        assert(res <= wcsp->getUb());
-        assert(res >= MIN_COST);
-        return res;
-    }
-
-    Cost getMaxFiniteCost() override ///< \brief returns the maximum finite cost for any valid tuple less than wcsp->getUb()
-    {
-        if (isSquare)
-            return MIN_COST;
-        Cost sumdelta = abs(-lb + sumcostsprojectonvar);
-        Cost m = *max_element(deltaCosts.begin(), deltaCosts.end());
-        if (m > MIN_COST)
-            sumdelta += m;
-        if (CUT(sumdelta, wcsp->getUb()))
-            return MAX_COST;
-        else
-            return sumdelta;
-    }
-
-    // Returns the extended unary cost of value val for the variable at position index (always 0 in the square case)
-    Cost getCost(int index, Value val)
-    {
-        assert(index >= 0 && index < arity_);
-        if (isSquare)
-            return MIN_COST;
-        // deltaCosts is indexed by the position of the value name in UnionVarDomain
-        int idx = unionIndex(scope[index]->getValueName(scope[index]->toIndex(val)));
-        if (idx < 0)
-            return MIN_COST;
-        return deltaCosts[idx];
-    }
-
-    double computeTightness() override { return 0; } // TODO: compute factorial(n)/(n**n)?
-
-    // TODO: needed for dominance test by DEE
-    // pair<pair<Cost, Cost>, pair<Cost, Cost>> getMaxCost(int index, Value a, Value b)
-
-    // Updates the initial upper bound (used to compute the cost of a violation)
-    void setInfiniteCost(Cost ub) override
-    {
-        Original_ub = min(ub, Original_ub);
-    }
-
-    // Called when the variable at position varIndex is assigned: disconnects it and either projects the
-    // constraint into an n-ary cost function (few variables left) or propagates it
-    void assign(int varIndex) override
-    {
-        if (ToulBar2::verbose >= 7) {
-            cout << "assign " << scope[varIndex]->getName() << " in " << *this << endl;
-        }
-        if (connected(varIndex)) {
-            deconnect(varIndex);
-            assert(getNonAssigned() >= 0);
-            if (getNonAssigned() <= NARYPROJECTIONSIZE && (getNonAssigned() <= 1 || prodInitDomSize <= NARYPROJECTIONPRODDOMSIZE || maxInitDomSize <= NARYPROJECTION3MAXDOMSIZE || (getNonAssigned() == 2 && maxInitDomSize <= NARYPROJECTION2MAXDOMSIZE))) {
-                deconnect();
-                projectNary();
-            } else {
-                // TODO: incremental bound propagation
-                // remove the assigned value in other domains
-                Value value = scope[varIndex]->getValue();
-                auto* variable = scope[varIndex];
-                current_vars[varIndex] = 0;
-                int valIndex = unionIndex(variable->getValueName(variable->toIndex(value)));
-                if(StoreCurrentCapacity[valIndex] > 0){
-                    StoreCurrentCapacity[valIndex] = StoreCurrentCapacity[valIndex] - 1;
-                    if(StoreCurrentCapacity[valIndex] == 0){
-                        for (int i = 0; i < arity_; i++) {
-                            if (i != varIndex && scope[i]->unassigned() && scope[i]->canbe(value)) {
-                                scope[i]->remove(value);
-                            }
-                        }
-                    }   
-                } else {
-                    THROWCONTRADICTION;
-                }
-                propagate();
-                if (ToulBar2::FullEAC)
-                    reviseEACGreedySolution();
-            }
         }
     }
 
