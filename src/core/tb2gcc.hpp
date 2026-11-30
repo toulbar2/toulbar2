@@ -1841,7 +1841,7 @@ public:
         int Totalmandatory = 0;
         for (int valIndex = 0; valIndex < NbValues; ++valIndex) {
             CurrentCapacity[valIndex] = StoreCurrentCapacity[valIndex];
-            if(!isSquare && sumlb > 0){
+            if(!LocalSquare && sumlb > 0){
                 Totalmandatory += max((StoreUsed[valIndex] - demand[valIndex]),0);
             }
         }
@@ -1860,7 +1860,7 @@ public:
                         dead = false;
                 }
                 if (dead) {
-                    if (isSquare || (sumlb > 0 && demand[valIndex] > StoreUsed[valIndex])){
+                    if (LocalSquare || (sumlb > 0 && demand[valIndex] > StoreUsed[valIndex])){
                         wcsp->revise(this);
                         THROWCONTRADICTION;
                     }
@@ -1868,7 +1868,7 @@ public:
                     CurrentCapacity[valIndex] = 0;
                     continue;
                 }
-                if(!isSquare && sumlb > 0) {
+                if(!LocalSquare && sumlb > 0) {
                     int usedCapacity = StoreUsed[valIndex];
                     int mandatory =  max((usedCapacity - demand[valIndex]),0);
                     newCapacity = min(CurrentCapacity[valIndex], max(((arity_  - ( sumlbtemp2 -  mandatory - demand[valIndex])) - usedCapacity ),0));
@@ -1921,8 +1921,9 @@ public:
 
         // Initialize cost matrix (rows = unassigned variables, columns = values with remaining capacity) for the Jonker algorithm
         auto idx = [this](int var, int col) { return (size_t)var * NbNoAssignedVal + col; };
-
+        
         for (int valInd = 0; valInd < NbNoAssignedVal; ++valInd) {
+            int NbPresent = 0;
             int valIndex = NoAssignedVal[valInd];
             for (int varInd = 0; varInd < NbNoAssigned; ++varInd) {
                 int varIndex = NoAssignedVar[varInd];
@@ -1930,11 +1931,36 @@ public:
                 Value val = toVarValue(varIndex, valIndex);
                 if (val != WRONG_VAL && variable->canbe(val)) {
                     auto valCost = variable->getCost(val);
-                    costMatrix[idx(varInd, valInd)] = valCost < current_ub ? valCost : current_ub;
+                    if(valCost < current_ub){
+                        costMatrix[idx(varInd, valInd)] = valCost;
+                        NbPresent++;
+                    } else {
+                        costMatrix[idx(varInd, valInd)] = current_ub;
+                    }
+                    
                 } else {
                     costMatrix[idx(varInd, valInd)] = current_ub;
                 }
             }
+            if(NbPresent < CurrentCapacity[valIndex]){
+                sumubtemp-= CurrentCapacity[valIndex] - NbPresent;
+                if (sumubtemp < NbNoAssigned){
+                    wcsp->revise(this);
+                    THROWCONTRADICTION;
+                }
+                NoAsscapacity[valInd] = NbPresent;
+                CurrentCapacity[valIndex] = NbPresent;
+                StoreCurrentCapacity[valIndex] = NbPresent;
+                if(demand[valIndex] > StoreUsed[valIndex] + CurrentCapacity[valIndex]) {
+                    wcsp->revise(this);
+                    THROWCONTRADICTION;
+                }
+            }       
+
+        }
+        if (!LocalSquare && sumubtemp == NbNoAssigned) {
+            switchToLocalSquare();
+            current_ub = wcsp->getUb() - wcsp->getLb();
         }
 
         if (any_of(costMatrix.begin(), costMatrix.begin() + NbNoAssigned * NbNoAssignedVal, [](auto x) { return x > MIN_COST; })) {
