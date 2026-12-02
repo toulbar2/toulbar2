@@ -1259,9 +1259,9 @@ public:
         assert(i >= 0 && i < arity_);
         assert(scope[i]->wcspIndex == var_idx);
         int j = 0;
-        while (NotVarVal[i][j] != v && j < (int)NotVarVal.size())
+        while (NotVarVal[i][j] != v && j < (int)NotVarVal[i].size())
             j++;
-        assert(j < (int)NotVarVal.size());
+        assert(j < (int)NotVarVal[i].size());
         return VACLastVALChecked[i][j];
     }
 
