@@ -14,6 +14,7 @@ BEGIN {
 	print "#! /usr/bin/env python"
 	print "import time"
 	print "import pytoulbar2 as tb2"
+	print "import numpy as np"
 	system("cat " MZNNJ_DIR "/fzn2py.py");
 	print "";
 	print "def get_model():"

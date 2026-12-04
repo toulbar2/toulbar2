@@ -147,13 +147,45 @@ def array_int_element(x, y, z):
         else:
             if x != e:
                 if z != e:
-                    costs = [model.Top]*sizex*sizee*sizez
-                    for zval in model.Domain(z.ind):
-                        for xval in model.Domain(x.ind):
-                            for eval_ in model.Domain(e.ind):
-                                if (xval != i+1) or (zval == eval_):
-                                   costs[model.GetValueIndex(z.ind, zval)*sizex*sizee + model.GetValueIndex(x.ind, xval)*sizee + model.GetValueIndex(e.ind, eval_)] = 0
-                    model.AddFunction(scope([z, x, e]), costs)
+                    if False: #TODO: still buggy...
+                        print('Element pos ',i)
+                        print(sizez,sizex,sizee)
+                        costs = np.full((sizez,sizex,sizee), model.Top)
+                        domz = [model.GetValue(z.ind, j) for j in range(sizez)] # model.Domain(z.ind)
+                        domx = [model.GetValue(x.ind, j) for j in range(sizex)] # model.Domain(x.ind)
+                        dome = [model.GetValue(e.ind, j) for j in range(sizee)] # model.Domain(e.ind)
+                        print('domz,domx,dome')
+                        print(domz,domx,dome)
+                        dom_np = np.arange(sizex).repeat(sizez*sizee)
+                        dom_np = dom_np.reshape(sizez,sizex,sizee)
+                        dom_np = np.array(domx)[dom_np]
+                        #print('dom_np')
+                        #print(dom_np)
+                        filtre = (dom_np != i+1)
+                        #print(filtre)
+                        dom_np_2 = np.arange(sizez).repeat(sizex*sizee)
+                        dom_np_2 = dom_np_2.reshape(sizez,sizex,sizee)
+                        dom_np_2 = np.array(domz)[dom_np_2]
+                        #print('dom_np_2')
+                        #print(dom_np_2)
+                        dom_np_3 = np.arange(sizee)[None,:].repeat(sizex*sizez, axis=0)
+                        dom_np_3 = dom_np_3.reshape(sizez, sizex, sizee)
+                        dom_np_3 = np.array(dome)[dom_np_3]
+                        #print('dom_np_3')
+                        #print(dom_np_3)
+                        filtre2 = (dom_np_2 == dom_np_3)
+                        #print(filtre2)
+                        costs[np.logical_or(filtre,filtre2)] = 0
+                        #print(scope([z, x, e]), costs)
+                        model.AddFunctions(np.array(scope([z, x, e]))[None,:], costs[None,:])
+                    else:
+                        costs = [model.Top]*sizex*sizee*sizez
+                        for zval in model.Domain(z.ind):
+                            for xval in model.Domain(x.ind):
+                                for eval_ in model.Domain(e.ind):
+                                    if (xval != i+1) or (zval == eval_):
+                                       costs[model.GetValueIndex(z.ind, zval)*sizex*sizee + model.GetValueIndex(x.ind, xval)*sizee + model.GetValueIndex(e.ind, eval_)] = 0
+                        model.AddFunction(scope([z, x, e]), costs)
             else:
                 costs = [model.Top]*sizex*sizez
                 for zval in model.Domain(z.ind):
