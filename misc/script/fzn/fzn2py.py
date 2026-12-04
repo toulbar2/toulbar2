@@ -378,6 +378,7 @@ def int_ne_reif(x,y,z):
     model.AddFunction(scope([z, x, y]), costs) #  [(z == (x != y))]
 
 def int_lin_eq(coef,vars,res):
+    assert(len(coef) == len(vars))
     global DelayedLinEq
     global DelayedLinEqVars
     for v in vars:
@@ -386,10 +387,10 @@ def int_lin_eq(coef,vars,res):
         DelayedLinEqVars[v].add(len(DelayedLinEq))
     if type(res) is int:
         #model.AddLinearConstraint(coef, scope(vars), '==', res)
-        DelayedLinEq[len(DelayedLinEq)] = (coef, vars, res)
+        DelayedLinEq[len(DelayedLinEq)] = (list(coef), list(vars), res)  # Warning! must copy the lists because they can be modified later in Minimize
     else:
         #model.AddLinearConstraint([-1] + coef, scope(res) + scope(vars), '==', 0) # (res == Sum(vars,coef))
-        DelayedLinEq[len(DelayedLinEq)] = ([-1] + coef, [res] + vars, 0)
+        DelayedLinEq[len(DelayedLinEq)] = ([-1] + list(coef), [res] + list(vars), 0)  # Warning! idem
 
 def bool_lin_eq(coef,vars,res):
     int_lin_eq(coef,vars,res)
@@ -786,8 +787,8 @@ def Minimize(x, sign=1):
         if x in DelayedLinEqVars and len(DelayedLinEqVars[x]) == 1 and (type(x) is not Var or model.GetDegree(x.ind) == 0):
             idx = list(DelayedLinEqVars[x])[0]
             coef,vars,rhs = DelayedLinEq[idx]
-            assert(len(coef) == len(vars))
             #print(model.VariableNames[x.ind] if type(x) is Var else x,coef,[model.VariableNames[myvar.ind] if type(myvar) is Var else myvar for myvar in vars],rhs)
+            assert(len(coef) == len(vars))
             assert(type(rhs) is int)
             del DelayedLinEq[idx]
             for var in vars:
@@ -804,8 +805,8 @@ def Minimize(x, sign=1):
                         ok = True
                         idx = list(DelayedLinEqVars[v])[0]
                         vcoef,vvars,vrhs = DelayedLinEq[idx]
-                        assert(len(vcoef) == len(vvars))
                         #print(model.VariableNames[v.ind] if type(v) is Var else v,vcoef,[model.VariableNames[myvar.ind]if type(myvar) is Var else myvar for myvar in vvars],vrhs)
+                        assert(len(vcoef) == len(vvars))
                         assert(type(vrhs) is int)
                         del DelayedLinEq[idx]
                         for var in vvars:
