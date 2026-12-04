@@ -147,36 +147,23 @@ def array_int_element(x, y, z):
         else:
             if x != e:
                 if z != e:
-                    if False: #TODO: still buggy...
-                        print('Element pos ',i)
-                        print(sizez,sizex,sizee)
+                    if True: # accelerate cost function generation using numpy
                         costs = np.full((sizez,sizex,sizee), model.Top)
                         domz = [model.GetValue(z.ind, j) for j in range(sizez)] # model.Domain(z.ind)
                         domx = [model.GetValue(x.ind, j) for j in range(sizex)] # model.Domain(x.ind)
                         dome = [model.GetValue(e.ind, j) for j in range(sizee)] # model.Domain(e.ind)
-                        print('domz,domx,dome')
-                        print(domz,domx,dome)
-                        dom_np = np.arange(sizex).repeat(sizez*sizee)
-                        dom_np = dom_np.reshape(sizez,sizex,sizee)
-                        dom_np = np.array(domx)[dom_np]
-                        #print('dom_np')
-                        #print(dom_np)
-                        filtre = (dom_np != i+1)
-                        #print(filtre)
-                        dom_np_2 = np.arange(sizez).repeat(sizex*sizee)
-                        dom_np_2 = dom_np_2.reshape(sizez,sizex,sizee)
-                        dom_np_2 = np.array(domz)[dom_np_2]
-                        #print('dom_np_2')
-                        #print(dom_np_2)
-                        dom_np_3 = np.arange(sizee)[None,:].repeat(sizex*sizez, axis=0)
-                        dom_np_3 = dom_np_3.reshape(sizez, sizex, sizee)
-                        dom_np_3 = np.array(dome)[dom_np_3]
-                        #print('dom_np_3')
-                        #print(dom_np_3)
-                        filtre2 = (dom_np_2 == dom_np_3)
-                        #print(filtre2)
+                        tuplex = np.arange(sizex)[None,:].repeat(sizez,axis=0).repeat(sizee)
+                        tuplex = tuplex.reshape(sizez,sizex,sizee)
+                        tuplex = np.array(domx)[tuplex]
+                        filtre = (tuplex != (i+1))
+                        tuplez = np.arange(sizez).repeat(sizex*sizee)
+                        tuplez = tuplez.reshape(sizez,sizex,sizee)
+                        tuplez = np.array(domz)[tuplez]
+                        tuplee = np.arange(sizee)[None,:].repeat(sizex*sizez, axis=0)
+                        tuplee = tuplee.reshape(sizez, sizex, sizee)
+                        tuplee = np.array(dome)[tuplee]
+                        filtre2 = (tuplez == tuplee)
                         costs[np.logical_or(filtre,filtre2)] = 0
-                        #print(scope([z, x, e]), costs)
                         model.AddFunctions(np.array(scope([z, x, e]))[None,:], costs[None,:])
                     else:
                         costs = [model.Top]*sizex*sizee*sizez
@@ -799,6 +786,7 @@ def Minimize(x, sign=1):
         if x in DelayedLinEqVars and len(DelayedLinEqVars[x]) == 1 and (type(x) is not Var or model.GetDegree(x.ind) == 0):
             idx = list(DelayedLinEqVars[x])[0]
             coef,vars,rhs = DelayedLinEq[idx]
+            assert(len(coef) == len(vars))
             #print(model.VariableNames[x.ind] if type(x) is Var else x,coef,[model.VariableNames[myvar.ind] if type(myvar) is Var else myvar for myvar in vars],rhs)
             assert(type(rhs) is int)
             del DelayedLinEq[idx]
@@ -816,6 +804,7 @@ def Minimize(x, sign=1):
                         ok = True
                         idx = list(DelayedLinEqVars[v])[0]
                         vcoef,vvars,vrhs = DelayedLinEq[idx]
+                        assert(len(vcoef) == len(vvars))
                         #print(model.VariableNames[v.ind] if type(v) is Var else v,vcoef,[model.VariableNames[myvar.ind]if type(myvar) is Var else myvar for myvar in vvars],vrhs)
                         assert(type(vrhs) is int)
                         del DelayedLinEq[idx]
