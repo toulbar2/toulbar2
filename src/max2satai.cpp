@@ -21,11 +21,14 @@
 namespace fs = std::filesystem;
 using namespace std;
 
-//#define AIGENERATED
+#define AIGENERATED
+//#define AIINITGADGET
 #define AIPHASE1GROUPFLIPCORRECTION
 #define AIPHASE1GROUPFLIP
 #define AIPHASE2GROUPFLIP
 #define AIPHASE3GROUPFLIP
+//#define DETECTMAXPOSSAT
+//#define SHOWMOVE
 
 // =====================================================================
 // DATA STRUCTURES
@@ -132,7 +135,26 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 
     // Initialize base score
     long long int current_score = 0;
-    for(long long int w : neg_weights) current_score += w;
+#ifdef AIINITGADGET
+    for (long long int i = 0; i < N / 2; i++) {
+        current_score += neg_weights[i];
+    }
+    for (long long int i = N / 2; i < N; i++) {
+        assignment[i] = 1;
+    }
+    for(auto e : or_clauses) {
+        if (assignment[e.u] || assignment[e.v]) {
+            current_score += e.w;
+        }
+    }
+#else
+    for (long long int i = 0; i < N; i++) {
+        current_score += neg_weights[i];
+    }
+#endif
+#ifdef SHOWMOVE            
+    cout << "Initial score: " << current_score << endl;
+#endif            
 
     // Pre-allocate vectors outside the tight loops to prevent millions of allocations
     vector<long long int> group;         group.reserve(100);
@@ -161,6 +183,9 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
         long long int gain1 = apply_flip_single(v, nbflips);
         if (gain1 > 0) {
             nbsinglemoves++;
+#ifdef SHOWMOVE            
+            cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":1 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << gain1 << endl;
+#endif            
             current_score += gain1;
             for (const auto& edge : adj[v]) {
                 if (!in_queue[edge.to]) {
@@ -191,6 +216,9 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
             long long int gain2 = apply_flips(group, nbflips);
             if (gain2 > 0) {
                 nbgroupmoves1++;
+#ifdef SHOWMOVE            
+                cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":2 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << gain2 << endl;
+#endif            
                 current_score += gain2;
                 for (long long int u : group) {
                     for (const auto& edge : adj[u]) {
@@ -223,6 +251,9 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
                 long long int gain = apply_flip_single(v, nbflips);
                 if (gain > 0) {
                     nbsinglemoves++;
+#ifdef SHOWMOVE            
+                    cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":1 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << gain << endl;
+#endif            
                     current_score += gain;
                     changed = true;
                 } else {
@@ -248,6 +279,9 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
                 long long int gain = apply_flips(to_flip, nbflips);
                 if (gain > 0) {
                     nbgroupmoves2++;
+#ifdef SHOWMOVE            
+                    cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":3 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << gain << endl;
+#endif            
                     current_score += gain;
                     changed = true;
                 } else {
@@ -305,7 +339,10 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 #endif
                 // Final Evaluation
                 if (initial_gain + accumulated_sub_gain > 0) {
-                	nbgroupmoves3++;
+                    nbgroupmoves3++;
+#ifdef SHOWMOVE            
+                    cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":4 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << initial_gain + accumulated_sub_gain << endl;
+#endif            
                     current_score += (initial_gain + accumulated_sub_gain);
                     changed = true;
                 } else {
@@ -327,6 +364,9 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
     		long long int gain = apply_flip_single(v, nbflips);
     		if (gain > 0) {
     			nbsinglemoves++;
+#ifdef SHOWMOVE            
+                        cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":1 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << gain << endl;
+#endif            
     			current_score += gain;
     			changed = true;
     		} else {
@@ -354,6 +394,9 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
     			long long int gain = apply_flips(to_flip, nbflips);
     			if (gain > 0) {
     				nbgroupmoves2++;
+#ifdef SHOWMOVE            
+                                cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":3 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << gain << endl;
+#endif            
     				current_score += gain;
     				changed = true;
     			} else {
@@ -405,6 +448,9 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
     			// Final Evaluation
     			if (initial_gain + accumulated_sub_gain > 0) {
     				nbgroupmoves3++;
+#ifdef SHOWMOVE            
+                                cout << nbsinglemoves + nbgroupmoves1 + nbgroupmoves2 + nbgroupmoves3 << ":4 v" << v; for (bool value : assignment) cout << " " << value; cout << " +" << initial_gain + accumulated_sub_gain << endl;
+#endif            
     				current_score += (initial_gain + accumulated_sub_gain);
     				changed = true;
     			} else {
@@ -438,21 +484,35 @@ void reduce_to_weighted_restricted(long long int num_vars, const vector<Clause>&
         return (literal > 0) ? var_idx : var_idx + V;
     };
 
+    bool maxpossat = true;
     for (size_t idx = 0; idx < original_clauses.size(); ++idx) {
         long long int w = weights[idx];
         if (original_clauses[idx].literals.size() == 2) {
             long long int u = get_var_idx(original_clauses[idx].literals[0]);
             long long int v = get_var_idx(original_clauses[idx].literals[1]);
             if (u > v) swap(u, v);
+            if (max(u,v) >= V) {
+                maxpossat = false;
+            }
             or_clauses_dict[{u, v}] += w;
         } else if (original_clauses[idx].literals.size() == 1) {
             long long int literal = original_clauses[idx].literals[0];
-            if (literal > 0) neg_weights[abs(literal) - 1 + V] += w;
-            else neg_weights[abs(literal) - 1] += w;
+            if (literal > 0) {
+                neg_weights[abs(literal) - 1 + V] += w;
+                maxpossat = false;
+            } else {
+                neg_weights[abs(literal) - 1] += w;
+            }
         }
     }
 
-    vector<long long int> degrees(V + 1, 0);
+#ifdef DETECTMAXPOSSAT
+    if (maxpossat) {
+        N_new = V;
+        neg_weights.resize(V);
+    } else {
+#endif
+    vector<long long int> degrees(V + 1, 1);
     for (size_t idx = 0; idx < original_clauses.size(); ++idx) {
         long long int w = weights[idx];
         for (long long int literal : original_clauses[idx].literals) degrees[abs(literal)] += w;
@@ -460,13 +520,16 @@ void reduce_to_weighted_restricted(long long int num_vars, const vector<Clause>&
 
     for (long long int i = 1; i <= V; ++i) {
         long long int d_i = degrees[i];
-        if (d_i == 0) continue;
+        if (d_i == 1) continue;
         long long int u = i - 1;
         long long int v = i - 1 + V;
         or_clauses_dict[{u, v}] += (2 * d_i);
         neg_weights[u] += d_i;
         neg_weights[v] += d_i;
     }
+#ifdef DETECTMAXPOSSAT
+    }
+#endif
 
     or_clauses_arr.clear();
     for (const auto& pair_kv : or_clauses_dict) {
