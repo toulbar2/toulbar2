@@ -473,7 +473,8 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 }
 
 void reduce_to_weighted_restricted(long long int num_vars, const vector<Clause>& original_clauses, const vector<long long int>& weights, 
-                                   long long int& N_new, vector<OrClause>& or_clauses_arr, vector<long long int>& neg_weights) {
+                                   long long int& N_new, vector<OrClause>& or_clauses_arr, vector<long long int>& neg_weights,
+                                   long long int& num_unit_pos, long long int& num_unit_neg, long long int& num_pos, long long int& num_neg, long long int& num_imp) {
     long long int V = num_vars;
     N_new = 2 * V;
     neg_weights.assign(N_new, 0);
@@ -494,13 +495,22 @@ void reduce_to_weighted_restricted(long long int num_vars, const vector<Clause>&
             if (max(u,v) >= V) {
                 maxpossat = false;
             }
+            if (max(u,v) < V) {
+                num_pos++;
+            } else if (min(u,v) >= V) {
+                num_neg++;
+            } else {
+                num_imp++;
+            }
             or_clauses_dict[{u, v}] += w;
         } else if (original_clauses[idx].literals.size() == 1) {
             long long int literal = original_clauses[idx].literals[0];
             if (literal > 0) {
+                num_unit_pos++;
                 neg_weights[abs(literal) - 1 + V] += w;
                 maxpossat = false;
             } else {
+                num_unit_neg++;
                 neg_weights[abs(literal) - 1] += w;
             }
         }
@@ -630,11 +640,16 @@ int main(int argc, char* argv[]) {
 	long long int N_red;
 	vector<OrClause> or_clauses;
 	vector<long long int> neg_weights;
-	reduce_to_weighted_restricted(num_vars, orig_clauses, orig_weights, N_red, or_clauses, neg_weights);
+	long long int num_unit_pos = 0;
+	long long int num_unit_neg = 0;
+	long long int num_pos = 0;
+	long long int num_neg = 0;
+	long long int num_imp = 0;
+	reduce_to_weighted_restricted(num_vars, orig_clauses, orig_weights, N_red, or_clauses, neg_weights, num_unit_pos, num_unit_neg, num_pos, num_neg, num_imp);
 
 	long long int nbflips = 0;
-    long long int nbsinglemoves = 0;
-    long long int nbgroupmoves1 = 0;
+        long long int nbsinglemoves = 0;
+        long long int nbgroupmoves1 = 0;
 	long long int nbgroupmoves2 = 0;
 	long long int nbgroupmoves3 = 0;
 	auto heur_res = solve_heuristic_cpp(N_red, or_clauses, neg_weights, nbflips, nbsinglemoves, nbgroupmoves1, nbgroupmoves2, nbgroupmoves3);
@@ -648,7 +663,7 @@ int main(int argc, char* argv[]) {
 	long long int heur_true_score = get_original_score(heur_orig_assign, orig_clauses, orig_weights);
 	long long int heur_min_value = get_original_minimization_value(heur_orig_assign, orig_clauses, orig_weights, total_wcnf_weight, heur_true_score);
 	double heur_time = chrono::duration<double>(t2 - t1).count();
-	cout << "c " << fixed << setprecision(4) << heur_time << " seconds " << num_vars << " original vars " << orig_clauses.size() << " original clauses " << or_clauses.size() << " positive binary clauses " << neg_weights.size() << " negative unit clauses " << total_wcnf_weight << " total weight " << heur_true_score << " score " << nbflips << " flips " << nbsinglemoves << " + " << nbgroupmoves1 << " + " << nbgroupmoves2 << " + " << nbgroupmoves3 << " moves " << endl;
+	cout << "c " << fixed << setprecision(4) << heur_time << " seconds " << num_vars << " original vars " << orig_clauses.size() << " original clauses" << "(" << num_unit_pos << "," << num_unit_neg << "," << num_pos << "," << num_neg << "," << num_imp << ") " << or_clauses.size() << " positive binary clauses " << neg_weights.size() << " negative unit clauses " << total_wcnf_weight << " total weight " << heur_true_score << " score " << nbflips << " flips " << nbsinglemoves << " + " << nbgroupmoves1 << " + " << nbgroupmoves2 << " + " << nbgroupmoves3 << " moves " << endl;
 	cout << "o " << heur_min_value << endl;
 	cout << "s";
 	for (long long int i = 0; i < num_vars; ++i) {
