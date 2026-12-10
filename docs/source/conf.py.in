@@ -24,7 +24,7 @@ sys.path.insert(0, pytoulbar2_code_path)
 
 # -- Project information -----------------------------------------------------
 
-project = 'toulbar2  @TB2_GIT_VERSION@'
+project = 'toulbar2 @TB2_GIT_VERSION@'
 copyright = '2026, INRAE'
 author = 'INRAE'
 

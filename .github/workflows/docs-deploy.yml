@@ -51,7 +51,7 @@ jobs:
         run: |
           mkdir build
           cd build
-          cmake -DBUILD_API_DOC=ON ..
+          cmake -DBUILD_API_DOC=ON -DBUILD_SPHINX_DOC=ON ..
           make doc
 
       - name: "Sphinx build"
