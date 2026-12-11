@@ -12,7 +12,7 @@ The constraints and objective function are factorized in local functions on disc
 
 Its engine uses a hybrid best-first branch-and-bound algorithm exploiting soft arc consistencies. It incorporates a parallel variable neighborhood search method for better performance. See :ref:`publications`.
 
-toulbar2 won several medals in competitions on Max-CSP/COP (`CPAI08 <http://www.cril.univ-artois.fr/CPAI08/>`_, `XCSP3 2022, 2023, and 2024 <https://xcsp.org/competitions/>`_) and probabilistic graphical models (UAI `2008 <https://www.ics.uci.edu/~dechter/softwares/benchmarks/UAI08/uai08-evaluation-2008-09-15.pdf>`_, `2010 <http://www.cs.huji.ac.il/project/UAI10/summary.php>`_, `2014 <http://auai.org/uai2014/competition.shtml>`_, `2022 <https://uaicompetition.github.io/uci-2022/>`_ MAP task).
+toulbar2 won several medals in competitions on Max-CSP/COP (`CPAI08 <http://www.cril.univ-artois.fr/CPAI08/>`_, `XCSP3 every year since 2022 <https://xcsp.org/competitions/>`_) and probabilistic graphical models (UAI `2008 <https://www.ics.uci.edu/~dechter/softwares/benchmarks/UAI08/uai08-evaluation-2008-09-15.pdf>`_, `2010 <http://www.cs.huji.ac.il/project/UAI10/summary.php>`_, `2014 <http://auai.org/uai2014/competition.shtml>`_, `2022 <https://uaicompetition.github.io/uci-2022/>`_ MAP task).
 
 toulbar2 is now also able to collaborate with ML code that can learn an additive graphical model (with constraints) from data (see example at `cfn-learn <https://forgemia.inra.fr/thomas.schiex/cfn-learn>`_).
 
@@ -69,7 +69,7 @@ Citations
 Acknowledgments
 ===============
 
-**toulbar2** has been partly funded by the French *Agence Nationale de la Recherche* (projects STAL-DEC-OPT from 2006 to 2008, ANR-10-BLA-0214 `Ficolofo <http://costfunction.org>`_ from 2011 to 2014, and ANR-16-CE40-0028 `DemoGraph <https://anr.fr/Projet-ANR-16-CE40-0028>`_ from 2017 to 2021, PIA3 ANITI ANR-19-P3IA-0004 from 2019 to 2024) and a PHC PROCORE project number 28680VH (from 2013 to 2015). It is currently supported by ANITI2 (2024-2031) and ANR project GMLaAS (2025-2029).
+**toulbar2** has been partly funded by the French *Agence Nationale de la Recherche* (projects STAL-DEC-OPT from 2006 to 2008, ANR-10-BLA-0214 `Ficolofo <http://costfunction.org>`_ from 2011 to 2014, and ANR-16-CE40-0028 `DemoGraph <https://anr.fr/Projet-ANR-16-CE40-0028>`_ from 2017 to 2021, PIA3 ANITI ANR-19-P3IA-0004 from 2019 to 2024) and a PHC PROCORE project number 28680VH (from 2013 to 2015). It is currently supported by ANITI2 (2024-2031) and ANR project GMLaS (2025-2029).
 
 License
 =======

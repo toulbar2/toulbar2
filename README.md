@@ -56,8 +56,10 @@ on [GitHub](https://github.com/toulbar2/CFN-learn).
 
 You can install toulbar2 directly using the package manager in Debian and Debian derived Linux distributions (Ubuntu, Mint,...):
 
-    sudo apt-get update
-    sudo apt-get install toulbar2 toulbar2-doc
+```Bash
+sudo apt-get update
+sudo apt-get install toulbar2 toulbar2-doc
+```
 
 For the most recent binary or the Python API, compile from source.
 
@@ -66,7 +68,7 @@ For the most recent binary or the Python API, compile from source.
 
 pytoulbar2, the toulbar2 Python interface, can be installed using pip on Linux and MacOS (preferably in a virtual or conda environment):
 
-```
+```Bash
     python3 -m pip install --upgrade pip
     python3 -m pip install pytoulbar2
 ```
@@ -79,13 +81,13 @@ The pytoulbar2 package can be compiled from toulbar2 sources with the pybind11 m
 
 - pybind11 can be installed globally:
 
-```
+```Bash
     sudo apt install pybind11-dev
 ```
 
 - or in a virtual environment (recommended):
 
-```
+```Bash
     python3 -m venv ./pybind11_env
     source ./pybind11_env/bin/activate
     pip install pybind11[global]
@@ -104,7 +106,9 @@ Download the latest release from GitHub
 (https://github.com/toulbar2/toulbar2) or similarly use tag versions,
 e.g.:
 
+```Bash
     git clone --branch 1.2.2 https://github.com/toulbar2/toulbar2.git
+```
 
 <!-- (_README_5)= -->
 ## Installation from sources
@@ -139,42 +143,47 @@ On MacOS, run ./misc/script/MacOS-requirements-install.sh to install the recomme
 
 Commands for compiling toulbar2 on Linux/MacOS with cmake (binary in build/bin/\*/toulbar2):
 
+```Bash
     mkdir build
     cd build
     cmake ..
     make
+```
 
 Commands for statically compiling toulbar2 on Linux in directory toulbar2/src without cmake:
 
-    bash
+```Bash
     cd src
     echo '#define Toulbar_VERSION "1.2.2"' > ToulbarVersion.hpp
     echo -n "" > tb2config.hpp
     g++ -o toulbar2 -std=c++17 -O3 -DNDEBUG -march=native -flto -static -static-libgcc -static-libstdc++ -DBOOST -DLONGDOUBLE_PROB -DLONGLONG_COST -DWCSPFORMATONLY \
      -I. -I./pils/src tb2*.cpp applis/*.cpp convex/*.cpp core/*.cpp globals/*.cpp incop/*.cpp mcriteria/*.cpp pils/src/exe/*.cpp search/*.cpp utils/*.cpp vns/*.cpp ToulbarVersion.cpp \
      -lboost_graph -lboost_iostreams -lboost_serialization -lgmp -lz -lbz2 -llzma
+```
 
 Use OPENMPI flag and MPI compiler for a parallel version of toulbar2 (must be run with mpirun, use mpirun -n 1 for the sequential version of HBFS or VNS):
 
-    bash
+```Bash
     cd src
     echo '#define Toulbar_VERSION "1.2.2"' > ToulbarVersion.hpp
     echo -n "" > tb2config.hpp
     mpicxx -o toulbar2 -std=c++17 -O3 -DNDEBUG -march=native -flto -DBOOST -DLONGDOUBLE_PROB -DLONGLONG_COST -DWCSPFORMATONLY -DOPENMPI \
      -I. -I./pils/src tb2*.cpp applis/*.cpp convex/*.cpp core/*.cpp globals/*.cpp incop/*.cpp mcriteria/*.cpp pils/src/exe/*.cpp search/*.cpp utils/*.cpp vns/*.cpp ToulbarVersion.cpp \
      -lboost_graph -lboost_iostreams -lboost_serialization -lboost_mpi -lgmp -lz -lbz2 -llzma
+```
 
 Replace LONGLONG_COST by INT_COST to reduce memory usage by two and reduced cost range (costs must be smaller than 10^8).
 
 Replace WCSPFORMATONLY by XMLFLAG3 and add libxcsp3parser.a from xcsp.org in your current directory for reading XCSP3 files:
 
-    bash
+```Bash
     cd src
     echo '#define Toulbar_VERSION "1.2.2"' > ToulbarVersion.hpp
     echo -n "" > tb2config.hpp
     mpicxx -o toulbar2 -std=c++17 -O3 -DNDEBUG -march=native -flto -DBOOST -DLONGDOUBLE_PROB -DLONGLONG_COST -DXMLFLAG3 -DOPENMPI \
      -I/usr/include/libxml2 -I. -I./pils/src -I./xmlcsp3 tb2*.cpp applis/*.cpp convex/*.cpp core/*.cpp globals/*.cpp incop/*.cpp mcriteria/*.cpp pils/src/exe/*.cpp search/*.cpp utils/*.cpp vns/*.cpp ToulbarVersion.cpp \
      -lboost_graph -lboost_iostreams -lboost_serialization -lboost_mpi -lxml2 -licuuc -licui18n -licudata libxcsp3parser.a -lgmp -lz -lbz2 -llzma -lm -lpthread -ldl
+```
 
 Copyright (C) 2006-2026, toulbar2 team.
 toulbar2 is currently maintained by Simon de Givry, INRAE - MIAT, Toulouse, France (simon.de-givry@inrae.fr)

@@ -57,7 +57,7 @@ problems being \#P-complete, toulbar2 runtimes can quickly increase
 on such problems.
 
 By exploiting the new toulbar2 python interface, with incremental solving capabilities, it is possible to learn a CFN from data and to combine it with mandatory constraints [Schiex2020b]_. 
-See examples at https://forgemia.inra.fr/thomas.schiex/cfn-learn. 
+See examples at https://forge.inrae.fr/thomas.schiex/cfn-learn. 
 
 How do I install it ?
 =====================
@@ -81,7 +81,7 @@ Finally, toulbar2 is available in the debian-science section of the unstable/sid
 
   sudo apt-get install toulbar2
 
-If you want to try toulbar2 on crafted, random, or real problems, please look for benchmarks in the `Cost Function benchmark Section <http://costfunction.org/en/benchmark>`_. Other benchmarks coming from various discrete optimization languages are available at `Genotoul EvalGM <http://genoweb.toulouse.inra.fr/~degivry/evalgm>`_ [Hurley2016b]_.  
+If you want to try toulbar2 on crafted, random, or real problems, please look for benchmarks in the `Cost Function Library <https://forge.inrae.fr/thomas.schiex/cost-function-library>`_. Other benchmarks coming from various discrete optimization languages are available at `Genotoul EvalGM <http://web-genobioinfo.toulouse.inrae.fr/~degivry/evalgm>`_ [Hurley2016b]_.  
 
 How do I test it ?
 ==================
@@ -90,17 +90,17 @@ Some problem examples are available in the directory **toulbar2/validation**. Af
 
   make test
 
-For debugging toulbar2 (compile with flag :code:`CMAKE_BUILD_TYPE="Debug"`), more test examples are available at `Cost Function Library <https://forgemia.inra.fr/thomas.schiex/cost-function-library>`_.
+For debugging toulbar2 (compile with flag :code:`CMAKE_BUILD_TYPE="Debug"`), more test examples are available at `Cost Function Library <https://forge.inrae.fr/thomas.schiex/cost-function-library`_.
 The following commands run toulbar2 (executable must be found on your system path) on every problems with a 1-hour time limit and compare their optimum with known optima (in .ub files). ::
 
   cd toulbar2
-  git clone https://forgemia.inra.fr/thomas.schiex/cost-function-library.git
+  git clone https://forge.inrae.fr/thomas.schiex/cost-function-library.git
   ./misc/script/runall.sh ./cost-function-library/trunk/validation
 
-Other tests on randomly generated problems can be done where optimal solutions are verified by using an older solver `toolbar <https://forgemia.inra.fr/thomas.schiex/toolbar>`_ (executable must be found on your system path). ::
+Other tests on randomly generated problems can be done where optimal solutions are verified by using an older solver `toolbar <https://forge.inrae.fr/thomas.schiex/toolbar>`_ (executable must be found on your system path). ::
 
   cd toulbar2
-  git clone https://forgemia.inra.fr/thomas.schiex/toolbar.git
+  git clone https://forge.inrae.fr/thomas.schiex/toolbar.git
   cd toolbar/toolbar
   make toolbar
   cd ../..
@@ -881,7 +881,7 @@ The available **file formats** (possibly compressed by gzip or bzip2 or xz, e.g.
   
   - `Radio link frequency assignment CELAR <http://miat.inrae.fr/schiex/Doc/Export/CELAR.ps.gz>`_ instances :download:`scen06.wcsp<../../web/EXAMPLES/scen06.wcsp.xz>`, :download:`scen06.cov<../../web/EXAMPLES/scen06.cov>`, :download:`scen06.dec<../../web/EXAMPLES/scen06.dec>`, :download:`scen07.wcsp<../../web/EXAMPLES/scen07.wcsp.xz>`
   
-  - `Earth observation satellite management SPOT5 <https://forgemia.inra.fr/thomas.schiex/cost-function-library/-/raw/master/real/spot5/BensanaLemaitreVerfaillieConstraints1999.pdf>`_ instances :download:`404.wcsp<../../web/EXAMPLES/404.wcsp.xz>` and :download:`505.wcsp<../../web/EXAMPLES/505.wcsp.xz>` with associated tree/cluster decompositions :download:`404.cov<../../web/EXAMPLES/404.cov>`, :download:`505.cov<../../web/EXAMPLES/505.cov>`, :download:`404.dec<../../web/EXAMPLES/404.dec>`, :download:`505.dec<../../web/EXAMPLES/505.dec>`
+  - `Earth observation satellite management SPOT5 <https://forge.inrae.fr/thomas.schiex/cost-function-library/-/raw/master/real/spot5/BensanaLemaitreVerfaillieConstraints1999.pdf>`_ instances :download:`404.wcsp<../../web/EXAMPLES/404.wcsp.xz>` and :download:`505.wcsp<../../web/EXAMPLES/505.wcsp.xz>` with associated tree/cluster decompositions :download:`404.cov<../../web/EXAMPLES/404.cov>`, :download:`505.cov<../../web/EXAMPLES/505.cov>`, :download:`404.dec<../../web/EXAMPLES/404.dec>`, :download:`505.dec<../../web/EXAMPLES/505.dec>`
   
   - Linkage analysis instance :download:`pedigree9.uai<../../web/EXAMPLES/pedigree9.uai.xz>`
   
@@ -893,7 +893,7 @@ The available **file formats** (possibly compressed by gzip or bzip2 or xz, e.g.
   
   - Graph 6-coloring instance :download:`GEOM40_6.wcsp<../../web/EXAMPLES/GEOM40_6.wcsp.xz>`
 
-  - Many more instances available `evalgm <http://genoweb.toulouse.inra.fr/~degivry/evalgm>`_ and  `Cost Function Library <https://forgemia.inra.fr/thomas.schiex/cost-function-library>`_.
+  - Many more instances available `evalgm <http://web-genobioinfo.toulouse.inrae.fr/~degivry/evalgm>`_ and  `Cost Function Library <https://forge.inrae.fr/thomas.schiex/cost-function-library`_.
 
 Notice that by default toulbar2 distinguishes file formats based on their extension. 
 It is possible to read a file from a unix pipe using option :code:`-stdin=[format]`; *e.g.*, :code:`cat example.wcsp | toulbar2 --stdin=wcsp`
@@ -976,7 +976,7 @@ References
     Multi-Language Evaluation of Exact Solvers in Graphical Model Discrete Optimization.
     *Constraints*, 21(3):413-434, 2016.
     Presentation at CPAIOR’16, Banff, Canada,
-    http://www.inra.fr/mia/T/degivry/cpaior16sdg.pdf.
+    http://miat.inrae.fr/degivry/cpaior16sdg.pdf.
 
 .. [Katsirelos2015a] D Allouche, S de Givry, G Katsirelos, T Schiex and M Zytnicki.
     Anytime Hybrid Best-First Search with Tree Decomposition for Weighted CSP.
@@ -993,12 +993,12 @@ References
 .. [Ficolofo2012] D Allouche, C Bessiere, P Boizumault, S de Givry, P Gutierrez, S Loudni, JP Métivier and T Schiex.
     Decomposing Global Cost Functions.
     In *Proc. of AAAI-12*, Toronto, Canada, 2012.
-    http://www.inra.fr/mia/T/degivry/Ficolofo2012poster.pdf (poster).
+    http://miat.inrae.fr/degivry/Ficolofo2012poster.pdf (poster).
 
 .. [Favier2011a] A Favier, S de Givry, A Legarra and T Schiex.
     Pairwise decomposition for combinatorial optimization in graphical models.
     In *Proc. of IJCAI-11*, Barcelona, Spain, 2011.
-    Video demonstration at http://www.inra.fr/mia/T/degivry/Favier11.mov.
+    Video demonstration at http://miat.inrae.fr/degivry/Favier11.mov.
 
 .. [Cooper2010a] M. Cooper, S. de Givry, M. Sanchez, T. Schiex, M. Zytnicki and T. Werner.
     Soft arc consistency revisited.
@@ -1011,7 +1011,7 @@ References
 .. [Sanchez2009a] M Sanchez, D Allouche, S de Givry and T Schiex.
     Russian Doll Search with Tree Decomposition.
     In *Proc. of IJCAI'09*, Pasadena (CA), USA, 2009.
-    http://www.inra.fr/mia/T/degivry/rdsbtd\_ijcai09\_sdg.ppt.
+    http://miat.inrae.fr/degivry/rdsbtd\_ijcai09\_sdg.ppt.
 
 .. [Cooper2008] M. Cooper, S. de Givry, M. Sanchez, T. Schiex and M. Zytnicki.
     Virtual Arc Consistency for Weighted CSP.
@@ -1020,7 +1020,7 @@ References
 .. [Schiex2006a] S. de Givry, T. Schiex and G. Verfaillie.
     Exploiting Tree Decomposition and Soft Local Consistency in Weighted CSP.
     In *Proc. of AAAI-06*, Boston, MA, 2006.
-    http://www.inra.fr/mia/T/degivry/VerfaillieAAAI06pres.pdf (slides).
+    http://miat.inrae.fr/degivry/VerfaillieAAAI06pres.pdf (slides).
 
 .. [Heras2005] S. de Givry, M. Zytnicki, F. Heras and J. Larrosa.
     Existential arc consistency: Getting closer to full arc consistency in weighted CSPs.

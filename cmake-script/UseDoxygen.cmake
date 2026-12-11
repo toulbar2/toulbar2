@@ -19,6 +19,12 @@ set(sphinx_conf ${CMAKE_CURRENT_SOURCE_DIR}/docs/source/conf.py)
 # output directory for code source documentation  
 
 configure_file(${doxyfile_in} ${doxyfile} @ONLY)
+
+# get last tb2 version from tag
+execute_process(COMMAND  git describe --abbrev=0  --tags --match "v*" --always WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE TB2_GIT_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
+
+MESSAGE(STATUS "Current git version: ${TB2_GIT_VERSION}")
+
 configure_file(${sphinx_conf_in} ${sphinx_conf} @ONLY)
 
 add_custom_target(doc ALL
