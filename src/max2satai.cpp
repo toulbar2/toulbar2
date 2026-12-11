@@ -30,6 +30,38 @@ using namespace std;
 //#define DETECTMAXPOSSAT
 //#define SHOWMOVE
 
+/* --------------------------------------------------------------------
+// Timer management functions
+// -------------------------------------------------------------------- */
+
+#include <signal.h>
+#include <unistd.h>
+#include <sys/time.h>
+#include <sys/resource.h>
+#include <sys/times.h>
+
+static bool is_interrupted = false;
+
+void timeOut(int sig)
+{
+    is_interrupted = true;
+}
+
+static struct itimerval thetimer = { { 0, 0 }, { 0, 0 } };
+
+/* set a timer (in seconds) */
+void timer(int t)
+{
+    is_interrupted = false;
+    if (t <= 0) return;
+    signal(SIGVTALRM, timeOut);
+    thetimer.it_interval.tv_sec = 0;
+    thetimer.it_interval.tv_usec = 0;
+    thetimer.it_value.tv_sec = t;
+    thetimer.it_value.tv_usec = 0;
+    setitimer(ITIMER_VIRTUAL, &thetimer, NULL);
+}
+
 // =====================================================================
 // DATA STRUCTURES
 // =====================================================================
@@ -174,6 +206,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 
     long long int head = 0;
     while(head < (long long int)queue_vars.size()) {
+        if (is_interrupted) break;
         long long int v = queue_vars[head++];
         in_queue[v] = false;
 
@@ -247,6 +280,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 
         // 1. Standard 1-opt Pruning
         for (long long int v = 0; v < N; ++v) {
+            if (is_interrupted) break;
             if (assignment[v]) {
                 long long int gain = apply_flip_single(v, nbflips);
                 if (gain > 0) {
@@ -265,6 +299,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 #ifdef AIPHASE2GROUPFLIP
         // 2. Cascading Swap (Reversal with smart repair)
         for (long long int v = 0; v < N; ++v) {
+            if (is_interrupted) break;
             if (assignment[v]) {
                 to_flip.clear();
                 to_flip.push_back(v);
@@ -295,6 +330,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 #endif
         // 3. Proactive Insertion (Neighborhood-Restricted Cascade)
         for (long long int v = 0; v < N; ++v) {
+            if (is_interrupted) break;
             if (!assignment[v]) {
                 long long int initial_gain = apply_flip_single(v, nbflips);
                 long long int accumulated_sub_gain = 0;
@@ -309,6 +345,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
                     
                     // FAST SCAN: Only check neighbors of v, not the whole graph (O(Degree) instead of O(N))
                     for (const auto& neighbor_edge : adj[v]) {
+                        if (is_interrupted) break;
                         long long int u = neighbor_edge.to;
                         if (assignment[u]) {
                             drop_flips.clear();
@@ -361,6 +398,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
     while (changed) {
     	changed = false;
     	for (long long int v = 0; v < N; ++v) {
+            if (is_interrupted) break;
     		long long int gain = apply_flip_single(v, nbflips);
     		if (gain > 0) {
     			nbsinglemoves++;
@@ -380,6 +418,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
     while (changed) {
     	changed = false;
     	for (long long int v = 0; v < N; ++v) {
+            if (is_interrupted) break;
     		if (assignment[v]) {
     			to_flip.clear();
     			to_flip.push_back(v);
@@ -418,6 +457,7 @@ pair<vector<bool>, long long int> solve_heuristic_cpp(long long int N, const vec
 
     				// FAST SCAN: Only check neighbors of v, not the whole graph (O(Degree) instead of O(N))
     				for (const auto& neighbor_edge : adj[v]) {
+    			        if (is_interrupted) break;
     					long long int u = neighbor_edge.to;
     					if (assignment[u]) {
     						drop_flips.clear();
@@ -515,7 +555,6 @@ void reduce_to_weighted_restricted(long long int num_vars, const vector<Clause>&
             }
         }
     }
-
 #ifdef DETECTMAXPOSSAT
     if (maxpossat) {
         N_new = V;
@@ -611,64 +650,68 @@ void read_wcnf_split(const string& file_path, vector<Clause>& clauses, vector<lo
 // =====================================================================
 
 int main(int argc, char* argv[]) {
-	string input = (argc > 1) ? argv[1] : "";
+    string input = (argc > 1) ? argv[1] : ""; // mandatory first argument is problem filename (wcnf format file)
 
-	if (!fs::exists(input)) {
-		if (argc > 1) {
-			cerr << "Error: File does not exist -> " << input << endl;
-		} else {
-			cerr << "Error no wcnf file given as input!" << endl;
-		}
-		return 1;
-	}
+    if (!fs::exists(input)) {
+        if (argc > 1) {
+            cerr << "Error: File does not exist -> " << input << endl;
+        } else {
+            cerr << "Error no wcnf file given as input!" << endl;
+        }
+        return 1;
+    }
 
-	vector<Clause> orig_clauses;
-	vector<long long int> orig_weights;
-	long long int num_vars = 0, total_wcnf_weight = 0;
+    vector<Clause> orig_clauses;
+    vector<long long int> orig_weights;
+    long long int num_vars = 0, total_wcnf_weight = 0;
 
-	read_wcnf_split(input, orig_clauses, orig_weights, num_vars, total_wcnf_weight);
-	if (orig_clauses.empty()) {
-		cout << "c 0" << endl;
-		cout << "o 0" << endl;
-		return 0;
-	}
+    read_wcnf_split(input, orig_clauses, orig_weights, num_vars, total_wcnf_weight);
+    if (orig_clauses.empty()) {
+        cout << "c 0" << endl;
+        cout << "o 0" << endl;
+        return 0;
+    }
 
-	total_wcnf_weight = accumulate(orig_weights.begin(), orig_weights.end(), 0LL);
+    total_wcnf_weight = accumulate(orig_weights.begin(), orig_weights.end(), 0LL);
 
-	auto t1 = chrono::high_resolution_clock::now();
+    auto t1 = chrono::high_resolution_clock::now();
 
-	long long int N_red;
-	vector<OrClause> or_clauses;
-	vector<long long int> neg_weights;
-	long long int num_unit_pos = 0;
-	long long int num_unit_neg = 0;
-	long long int num_pos = 0;
-	long long int num_neg = 0;
-	long long int num_imp = 0;
-	reduce_to_weighted_restricted(num_vars, orig_clauses, orig_weights, N_red, or_clauses, neg_weights, num_unit_pos, num_unit_neg, num_pos, num_neg, num_imp);
+    long long int N_red;
+    vector<OrClause> or_clauses;
+    vector<long long int> neg_weights;
+    long long int num_unit_pos = 0;
+    long long int num_unit_neg = 0;
+    long long int num_pos = 0;
+    long long int num_neg = 0;
+    long long int num_imp = 0;
+    reduce_to_weighted_restricted(num_vars, orig_clauses, orig_weights, N_red, or_clauses, neg_weights, num_unit_pos, num_unit_neg, num_pos, num_neg, num_imp);
 
-	long long int nbflips = 0;
-        long long int nbsinglemoves = 0;
-        long long int nbgroupmoves1 = 0;
-	long long int nbgroupmoves2 = 0;
-	long long int nbgroupmoves3 = 0;
-	auto heur_res = solve_heuristic_cpp(N_red, or_clauses, neg_weights, nbflips, nbsinglemoves, nbgroupmoves1, nbgroupmoves2, nbgroupmoves3);
-	auto t2 = chrono::high_resolution_clock::now();
+    if (argc > 2) {
+        timer(atoi(argv[2])); // optional second argument is CPU time limit in seconds for the local search (problem read and reformulation time not included)
+    }
 
-	vector<bool> heur_orig_assign(num_vars);
-	for (long long int i = 0; i < num_vars; ++i) {
-		heur_orig_assign[i] = heur_res.first[i];
-	}
+    long long int nbflips = 0;
+    long long int nbsinglemoves = 0;
+    long long int nbgroupmoves1 = 0;
+    long long int nbgroupmoves2 = 0;
+    long long int nbgroupmoves3 = 0;
+    auto heur_res = solve_heuristic_cpp(N_red, or_clauses, neg_weights, nbflips, nbsinglemoves, nbgroupmoves1, nbgroupmoves2, nbgroupmoves3);
+    auto t2 = chrono::high_resolution_clock::now();
 
-	long long int heur_true_score = get_original_score(heur_orig_assign, orig_clauses, orig_weights);
-	long long int heur_min_value = get_original_minimization_value(heur_orig_assign, orig_clauses, orig_weights, total_wcnf_weight, heur_true_score);
-	double heur_time = chrono::duration<double>(t2 - t1).count();
-	cout << "c " << fixed << setprecision(4) << heur_time << " seconds " << num_vars << " original vars " << orig_clauses.size() << " original clauses" << "(" << num_unit_pos << "," << num_unit_neg << "," << num_pos << "," << num_neg << "," << num_imp << ") " << or_clauses.size() << " positive binary clauses " << neg_weights.size() << " negative unit clauses " << total_wcnf_weight << " total weight " << heur_true_score << " score " << nbflips << " flips " << nbsinglemoves << " + " << nbgroupmoves1 << " + " << nbgroupmoves2 << " + " << nbgroupmoves3 << " moves " << endl;
-	cout << "o " << heur_min_value << endl;
-	cout << "s";
-	for (long long int i = 0; i < num_vars; ++i) {
-	    cout << " " << ((heur_orig_assign[i])?"1":"0");
-	}
-	cout << endl;
-	return 0;
+    vector<bool> heur_orig_assign(num_vars);
+    for (long long int i = 0; i < num_vars; ++i) {
+        heur_orig_assign[i] = heur_res.first[i];
+    }
+
+    long long int heur_true_score = get_original_score(heur_orig_assign, orig_clauses, orig_weights);
+    long long int heur_min_value = get_original_minimization_value(heur_orig_assign, orig_clauses, orig_weights, total_wcnf_weight, heur_true_score);
+    double heur_time = chrono::duration<double>(t2 - t1).count(); // including problem reformulation time but not problem read
+    cout << "c " << fixed << setprecision(4) << heur_time << " seconds " << num_vars << " original vars " << orig_clauses.size() << " original clauses" << "(" << num_unit_pos << "," << num_unit_neg << "," << num_pos << "," << num_neg << "," << num_imp << ") " << or_clauses.size() << " positive binary clauses " << neg_weights.size() << " negative unit clauses " << total_wcnf_weight << " total weight " << heur_true_score << " score " << nbflips << " flips " << nbsinglemoves << " + " << nbgroupmoves1 << " + " << nbgroupmoves2 << " + " << nbgroupmoves3 << " moves " << endl;
+    cout << "o " << heur_min_value << endl;
+    cout << "s";
+    for (long long int i = 0; i < num_vars; ++i) {
+        cout << " " << ((heur_orig_assign[i])?"1":"0");
+    }
+    cout << endl;
+    return 0;
 }
