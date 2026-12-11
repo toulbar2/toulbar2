@@ -674,6 +674,10 @@ int main(int argc, char* argv[]) {
 
     total_wcnf_weight = accumulate(orig_weights.begin(), orig_weights.end(), 0LL);
 
+    if (argc > 2) {
+        timer(atoi(argv[2])); // optional second argument is CPU time limit in seconds for the local search (including problem reformulation but not problem read)
+    }
+
     auto t1 = chrono::high_resolution_clock::now();
 
     long long int N_red;
@@ -685,10 +689,6 @@ int main(int argc, char* argv[]) {
     long long int num_neg = 0;
     long long int num_imp = 0;
     reduce_to_weighted_restricted(num_vars, orig_clauses, orig_weights, N_red, or_clauses, neg_weights, num_unit_pos, num_unit_neg, num_pos, num_neg, num_imp);
-
-    if (argc > 2) {
-        timer(atoi(argv[2])); // optional second argument is CPU time limit in seconds for the local search (problem read and reformulation time not included)
-    }
 
     long long int nbflips = 0;
     long long int nbsinglemoves = 0;
@@ -705,7 +705,7 @@ int main(int argc, char* argv[]) {
 
     long long int heur_true_score = get_original_score(heur_orig_assign, orig_clauses, orig_weights);
     long long int heur_min_value = get_original_minimization_value(heur_orig_assign, orig_clauses, orig_weights, total_wcnf_weight, heur_true_score);
-    double heur_time = chrono::duration<double>(t2 - t1).count(); // including problem reformulation time but not problem read
+    double heur_time = chrono::duration<double>(t2 - t1).count();
     cout << "c " << fixed << setprecision(4) << heur_time << " seconds " << num_vars << " original vars " << orig_clauses.size() << " original clauses" << "(" << num_unit_pos << "," << num_unit_neg << "," << num_pos << "," << num_neg << "," << num_imp << ") " << or_clauses.size() << " positive binary clauses " << neg_weights.size() << " negative unit clauses " << total_wcnf_weight << " total weight " << heur_true_score << " score " << nbflips << " flips " << nbsinglemoves << " + " << nbgroupmoves1 << " + " << nbgroupmoves2 << " + " << nbgroupmoves3 << " moves " << endl;
     cout << "o " << heur_min_value << endl;
     cout << "s";
