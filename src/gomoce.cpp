@@ -1,3 +1,16 @@
+/*
+ * **************** GO\_MOCE Max-2SAT heuristic *******************
+ *
+ * Copyright (C) 2026 INRAE @ ToulBar2 team
+ *
+ * Implementation of:
+ *     Berend, D., Golan, S., Twitto, Y.
+ *     A novel algorithm for max sat calling moce to order.
+ *     In Proc. of International Conference on Combinatorial Optimization and Applications.
+ *     pp. 302–317.
+ *
+ */
+
 #include <iostream>
 #include <iomanip>
 #include <fstream>

@@ -1,5 +1,5 @@
 /*
- * **************** MAX2SATai: AI-generated Max-2SAT heuristic solver *******************
+ * **************** MAX2SATai: LLM-generated Max-2SAT heuristic solver *******************
  *
  * Copyright (C) 2026 INRAE @ Boubacar Pelage
  *

@@ -1,5 +1,5 @@
 /*
- * **************** AI-generated Max-2SAT heuristic *******************
+ * **************** LLM-generated Max-2SAT heuristic *******************
  *
  * Copyright (C) 2026 INRAE @ Boubacar Pelage
  *
