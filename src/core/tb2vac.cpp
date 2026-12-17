@@ -210,27 +210,28 @@ bool VACExtension::enqueueVAC(Cost threshold, Cost previousThreshold)
     int bucket = cost2log2glb(threshold);
     if (bucket < 0)
         bucket = 0;
+    // Collect the variables to be queued for AC, then randomize their processing order so that each
+    // pass1 explores a different propagation tree (breaks the fixed-order propagation cycle without
+    // hiding any cost via a local threshold).
+    vector<VACVariable*> toQueue;
     for (; bucket <= bucket2; bucket++) {
         VariableList* varlist = wcsp->getNCBucket(bucket);
-        for (VariableList::iterator iter = varlist->begin(); iter != varlist->end();) {
+        for (VariableList::iterator iter = varlist->begin(); iter != varlist->end(); ++iter) {
             x = (VACVariable*)*iter;
             if (!(x->isNull(x->getMaxCost()))) { // SdG: do not check if x is assigned because it might contain a single value in its domain with a nonzero cost (smaller than the previous threshold)
-                if (td) {
-                    if (td->isActiveAndInCurrentClusterSubTree(x->getCluster())) {
-                        x->queueVAC();
-#ifdef INCREMENTALVAC
-                        x->queueVAC2();
-#endif
-                    }
-                } else {
-                    x->queueVAC();
-#ifdef INCREMENTALVAC
-                    x->queueVAC2();
-#endif
+                if (td ? td->isActiveAndInCurrentClusterSubTree(x->getCluster()) : true) {
+                    toQueue.push_back(x);
                 }
             }
-            ++iter;
         }
+    }
+    std::shuffle(toQueue.begin(), toQueue.end(), myrandom_generator);
+    for (unsigned int i = 0; i < toQueue.size(); i++) {
+        x = toQueue[i];
+        x->queueVAC();
+#ifdef INCREMENTALVAC
+        x->queueVAC2();
+#endif
     }
     return !VAC.empty();
 }
@@ -914,12 +915,8 @@ bool VACExtension::enforcePass3()
 
     if (!util) { // Empty R ?
         assert(bneckVar != -1 || bneckCF != NULL);
-        if (bneckVar != -1) {
-            VACVariable* xi = (VACVariable*)wcsp->getVar(bneckVar);
-            xi->setThreshold(bneckCost + UNIT_COST);
-        } else if (bneckCF != NULL) {
-            bneckCF->setThreshold(bneckCost + UNIT_COST);
-        }
+        // Do not raise a local threshold here: it would hide the source cost (which may be useful later).
+        // The propagation cycle is broken instead by randomizing the AC order (see enqueueVAC()).
         breakCycles++;
         if (ToulBar2::verbose > 1) {
             cout << "BreakCycle: bneckCost=" << bneckCost + UNIT_COST << ", bneckVar=" << bneckVar << ", bneckCF=";
