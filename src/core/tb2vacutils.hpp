@@ -24,8 +24,6 @@ private:
     int maxk; /**< The Max number of cost requests seen on this variable, used for stats */
     Long maxk_timeStamp; /**< timestamp for maxk */
 
-    StoreCost myThreshold; /** The local threshold used to break loops */
-
     DLink<VariableWithTimeStamp> linkVACQueue;
 #ifdef INCREMENTALVAC
     DLink<VariableWithTimeStamp> linkVAC2Queue;
@@ -116,11 +114,8 @@ public:
             return c;
     }
 
-    void setThreshold(Cost c) { myThreshold = c; }
-    Cost getThreshold() { return myThreshold; }
-
     bool isSimplyNull(Cost c) { return (vac->isNull(c)); }
-    bool isNull(Cost c) { return (vac->isNull(c) || (c < myThreshold)); }
+    bool isNull(Cost c) { return vac->isNull(c); }
 
     void queueVAC() { wcsp->vac->queueVAC(&linkVACQueue); }
 #ifdef INCREMENTALVAC
@@ -168,7 +163,6 @@ public:
     void print(ostream& os)
     {
         EnumeratedVariable::print(os);
-        cout << " Threshold: " << myThreshold;
     }
 
     void KilledOne();
@@ -184,8 +178,6 @@ private:
     vector<int> kY; /**< The k_XY(Y,v) counters: nb. of cost request on Y,v by this cost function */
     vector<Long> kX_timeStamp;
     vector<Long> kY_timeStamp;
-
-    Cost myThreshold; /** The local threshold used to break loops */
 
 public:
     VACBinaryConstraint(WCSP* wcsp, EnumeratedVariable* xx, EnumeratedVariable* yy, vector<Cost>& tab);
@@ -230,13 +222,10 @@ public:
         }
     }
 
-    void setThreshold(Cost c) { myThreshold = c; }
-    Cost getThreshold() { return myThreshold; }
-
     bool isNull(Cost c)
     {
         VACVariable* xi = (VACVariable*)getVar(0);
-        return (xi->isSimplyNull(c) || (c < myThreshold));
+        return xi->isSimplyNull(c);
     }
 
     Cost getVACCost(VACVariable* xx, VACVariable* yy, Value v, Value w)
@@ -255,7 +244,6 @@ public:
     void print(ostream& os)
     {
         BinaryConstraint::print(os);
-        cout << "Threshold: " << myThreshold << endl;
     }
 };
 

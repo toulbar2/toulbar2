@@ -68,11 +68,6 @@ VACExtension::~VACExtension()
 
 void VACExtension::init()
 {
-    VACVariable* xi;
-    for (unsigned int i = 0; i < wcsp->numberOfVariables(); i++) {
-        xi = (VACVariable*)wcsp->getVar(i);
-        xi->setThreshold(MIN_COST);
-    }
     iniThreshold();
 
     // for (unsigned int i = 0; i < wcsp->numberOfVariables(); i++) {

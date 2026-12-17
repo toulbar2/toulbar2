@@ -648,7 +648,7 @@ public:
                     unprotect();
                     if (strongDuality && connected() && canbeDeconnected()) {
                         if (problem->getLb() < lb) {
-                            assert(!wcsp->vac || wcsp->vac->getThreshold() == UNIT_COST); // FIXME: we should check also variable.myThreshold and constraint.myThreshold are all zero
+                            assert(!wcsp->vac || wcsp->vac->getThreshold() == UNIT_COST);
                             THROWCONTRADICTION;
                         } else {
                             deconnect();

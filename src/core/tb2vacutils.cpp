@@ -8,7 +8,7 @@
 VACVariable::VACVariable(WCSP* wcsp, string n, Value iinf, Value isup)
     : EnumeratedVariable(wcsp, n, iinf, isup)
     , vac(wcsp->vac)
-    , myThreshold(MIN_COST)
+
 {
     init();
 }
@@ -16,7 +16,7 @@ VACVariable::VACVariable(WCSP* wcsp, string n, Value iinf, Value isup)
 VACVariable::VACVariable(WCSP* wcsp, string n, vector<Value>& dom)
     : EnumeratedVariable(wcsp, n, dom)
     , vac(wcsp->vac)
-    , myThreshold(MIN_COST)
+
 {
     init();
 }
@@ -83,7 +83,7 @@ void VACVariable::init()
 
 VACBinaryConstraint::VACBinaryConstraint(WCSP* wcsp, EnumeratedVariable* xx, EnumeratedVariable* yy, vector<Cost>& tab)
     : BinaryConstraint(wcsp, xx, yy, tab)
-    , myThreshold(MIN_COST)
+
 {
     for (unsigned int a = 0; a < xx->getDomainInitSize(); a++) {
         kX.push_back(0);
@@ -97,7 +97,7 @@ VACBinaryConstraint::VACBinaryConstraint(WCSP* wcsp, EnumeratedVariable* xx, Enu
 
 VACBinaryConstraint::VACBinaryConstraint(WCSP* wcsp)
     : BinaryConstraint(wcsp)
-    , myThreshold(MIN_COST)
+
 {
 }
 
